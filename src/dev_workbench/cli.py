@@ -1,11 +1,15 @@
 """Dev Workbench command line."""
 
-import argparse
 import json
 import sys
+from contextlib import contextmanager
+from enum import StrEnum
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Annotated
 
 import tomlkit
+import typer
 from tomlkit.items import Table
 
 from .planning import check_planning, create_task
@@ -23,22 +27,35 @@ from .workspace import (
     validate_url,
 )
 
+app = typer.Typer(add_completion=False, help=__doc__, pretty_exceptions_show_locals=False)
+task_app = typer.Typer(help="Manage local task notes", no_args_is_help=True)
+planning_app = typer.Typer(help="Inspect local task and roadmap files", no_args_is_help=True)
+app.add_typer(task_app, name="task")
+app.add_typer(planning_app, name="planning")
 
-def review(path, document, original, args):
+JsonOutput = Annotated[bool, typer.Option("--json", help="Write a machine-readable result.")]
+
+
+class Auth(StrEnum):
+    CLI = "cli"
+    PROMPT = "prompt"
+
+
+def review(path, document, original, source_name, bulk, credentials):
     sources = [source for source in document.get("sources", [])
-               if source.get("name", source["namespace"]) == args.source]
+               if source.get("name", source["namespace"]) == source_name]
     if len(sources) != 1:
         raise ValueError("Select exactly one configured source by name or namespace.")
     source = sources[0]
     if source.get("clone_protocol", "ssh") not in ("ssh", "https"):
         raise ValueError("clone_protocol must be ssh or https.")
     try:
-        discovered = discover(source, args)
+        discovered = discover(source, credentials)
     except Exception as error:
         raise ValueError(f"Discovery failed ({type(error).__name__}). No repositories were imported.") from None
     location = source.get("host", f"{source['provider']}.com")
-    return review_candidates(path, document, original, discovered, source_name=args.source,
-                             bulk_location=f"{location}/{source['namespace']}" if args.all else None)
+    return review_candidates(path, document, original, discovered, source_name=source_name,
+                             bulk_location=f"{location}/{source['namespace']}" if bulk else None)
 
 
 def review_candidates(path, document, original, discovered, *, source_name=None, bulk_location=None):
@@ -104,82 +121,128 @@ def review_candidates(path, document, original, discovered, *, source_name=None,
     return 0
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(prog="dev-workbench", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("status", "checkout"):
-        commands.add_parser(command).add_argument("--json", action="store_true")
-    commands.add_parser("import-existing", help="Review local checkouts and declared submodules")
-    planning = commands.add_parser("planning", help="Inspect local task and roadmap files")
-    planning_commands = planning.add_subparsers(dest="planning_command", required=True)
-    planning_commands.add_parser("check").add_argument("--json", action="store_true")
-    task = commands.add_parser("task", help="Manage local task notes")
-    task_commands = task.add_subparsers(dest="task_command", required=True)
-    new_task = task_commands.add_parser("new", help="Create a local seed and index entry")
-    new_task.add_argument("title")
-    new_task.add_argument("--repo", help="Owning repository's path in the workspace inventory")
-    new_task.add_argument("--json", action="store_true")
-    discovery = commands.add_parser("discover")
-    discovery.add_argument("source")
-    discovery.add_argument("--all", action="store_true")
-    auth = discovery.add_mutually_exclusive_group()
-    auth.add_argument("--token-file", type=Path)
-    auth.add_argument("--auth", choices=("cli", "prompt"))
-    args = parser.parse_args(argv)
+def load_workspace():
+    path = find_manifest(Path.cwd())
+    original = path.read_text(encoding="utf-8")
+    return path, tomlkit.parse(original), original
+
+
+@contextmanager
+def command_errors(*, json_errors=False):
     try:
-        path = find_manifest(Path.cwd())
-        if args.command == "planning":
-            report = check_planning(path.parent)
-            if args.json:
-                print(json.dumps(report, indent=2))
-            elif report["diagnostics"]:
-                for diagnostic in report["diagnostics"]:
-                    print(f"{diagnostic['path']}: {diagnostic['message']}")
-            elif report["index_present"] or report["roadmap_present"]:
-                print("Local planning files passed validation.")
-            else:
-                print("No local task index or roadmap found.")
-            return int(bool(report["diagnostics"]))
-        original = path.read_text(encoding="utf-8")
-        document = tomlkit.parse(original)
-        if args.command == "task":
-            if args.repo is not None:
-                repositories = document.get("repositories", [])
-                if not any(repository["path"] == args.repo for repository in repositories):
-                    raise ValueError(f"Repository path is outside the accepted inventory: {args.repo}")
-            task_config = document.get("task")
-            if task_config is not None and not isinstance(task_config, Table):
-                raise ValueError("Expected a [task] table in .dev-workbench.toml.")
-            template_path = task_config.get("seed_template") if task_config is not None else None
-            if template_path is not None and not isinstance(template_path, str):
-                raise ValueError("task.seed_template must be a workspace-relative path.")
-            result = create_task(path.parent, args.title, args.repo, template_path)
-            if args.json:
-                print(json.dumps(result, indent=2))
-            else:
-                print(f"Created {result['note']} and updated {result['index']}.")
-            return 0
-        if args.command == "discover":
-            return review(path, document, original, args)
-        if args.command == "import-existing":
-            return review_candidates(path, document, original, existing_repositories(path.parent))
-        action = status if args.command == "status" else checkout
+        yield
+    except (ValueError, OSError, KeyError, EOFError) as error:
+        if json_errors:
+            print(json.dumps({"error": str(error)}))
+        else:
+            print(f"dev-workbench: {error}", file=sys.stderr)
+        raise typer.Exit(1) from error
+
+
+def report_inventory(action, json_output):
+    with command_errors():
+        path, document, _ = load_workspace()
         repositories = document.get("repositories", [])
         validate_inventory(path.parent, repositories)
         reports = [action(path.parent, repository) for repository in repositories]
-        if args.json:
+        if json_output:
             print(json.dumps(reports, indent=2))
         else:
             for report in reports:
                 print(f"{report['path']}: {report['state']}")
         allowed = {"present", "missing"} if action is status else {"present"}
-        return int(any(report["state"] not in allowed for report in reports))
-    except (ValueError, OSError, KeyError, EOFError) as error:
-        if args.command == "task" and args.json:
-            print(json.dumps({"error": str(error)}))
+        if any(report["state"] not in allowed for report in reports):
+            raise typer.Exit(1)
+
+
+@app.command("status")
+def status_command(json_output: JsonOutput = False):
+    """Report the state of accepted checkouts."""
+    report_inventory(status, json_output)
+
+
+@app.command("checkout")
+def checkout_command(json_output: JsonOutput = False):
+    """Clone missing repositories and report existing checkouts."""
+    report_inventory(checkout, json_output)
+
+
+@app.command("discover")
+def discover_command(
+    source: str,
+    bulk: Annotated[bool, typer.Option("--all")] = False,
+    token_file: Annotated[Path | None, typer.Option("--token-file")] = None,
+    auth: Annotated[Auth | None, typer.Option("--auth")] = None,
+):
+    """Discover and review repositories from a configured source."""
+    if token_file is not None and auth is not None:
+        typer.echo("Error: --token-file and --auth are mutually exclusive.", err=True)
+        raise typer.Exit(2)
+    credentials = SimpleNamespace(token_file=token_file, auth=auth)
+    with command_errors():
+        path, document, original = load_workspace()
+        review(path, document, original, source, bulk, credentials)
+
+
+@app.command("import-existing")
+def import_existing_command():
+    """Review local checkouts and declared submodules."""
+    with command_errors():
+        path, document, original = load_workspace()
+        review_candidates(path, document, original, existing_repositories(path.parent))
+
+
+@planning_app.command("check")
+def planning_check(json_output: JsonOutput = False):
+    """Validate the local task index and optional roadmap."""
+    with command_errors():
+        path = find_manifest(Path.cwd())
+        report = check_planning(path.parent)
+        if json_output:
+            print(json.dumps(report, indent=2))
+        elif report["diagnostics"]:
+            for diagnostic in report["diagnostics"]:
+                print(f"{diagnostic['path']}: {diagnostic['message']}")
+        elif report["index_present"] or report["roadmap_present"]:
+            print("Local planning files passed validation.")
         else:
-            print(f"dev-workbench: {error}", file=sys.stderr)
-        return 1
+            print("No local task index or roadmap found.")
+        if report["diagnostics"]:
+            raise typer.Exit(1)
+
+
+@task_app.command("new")
+def task_new(
+    title: str,
+    repo: Annotated[str | None, typer.Option(help="Owning repository's path in the workspace inventory.")] = None,
+    json_output: JsonOutput = False,
+):
+    """Create a local seed and index entry."""
+    with command_errors(json_errors=json_output):
+        path, document, _ = load_workspace()
+        if repo is not None:
+            repositories = document.get("repositories", [])
+            if not any(repository["path"] == repo for repository in repositories):
+                raise ValueError(f"Repository path is outside the accepted inventory: {repo}")
+        task_config = document.get("task")
+        if task_config is not None and not isinstance(task_config, Table):
+            raise ValueError("Expected a [task] table in .dev-workbench.toml.")
+        template_path = task_config.get("seed_template") if task_config is not None else None
+        if template_path is not None and not isinstance(template_path, str):
+            raise ValueError("task.seed_template must be a workspace-relative path.")
+        result = create_task(path.parent, title, repo, template_path)
+        if json_output:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"Created {result['note']} and updated {result['index']}.")
+
+
+def main(argv=None):
+    try:
+        app(args=argv, prog_name="dev-workbench")
+    except SystemExit as error:
+        return error.code
+    return 0
 
 
 if __name__ == "__main__":

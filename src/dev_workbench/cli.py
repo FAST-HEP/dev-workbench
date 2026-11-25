@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import tomlkit
+from tomlkit.items import Table
 
 from .planning import check_planning, create_task
 from .providers import discover
@@ -146,7 +147,13 @@ def main(argv=None):
                 repositories = document.get("repositories", [])
                 if not any(repository["path"] == args.repo for repository in repositories):
                     raise ValueError(f"Repository path is outside the accepted inventory: {args.repo}")
-            result = create_task(path.parent, args.title, args.repo)
+            task_config = document.get("task")
+            if task_config is not None and not isinstance(task_config, Table):
+                raise ValueError("Expected a [task] table in .dev-workbench.toml.")
+            template_path = task_config.get("seed_template") if task_config is not None else None
+            if template_path is not None and not isinstance(template_path, str):
+                raise ValueError("task.seed_template must be a workspace-relative path.")
+            result = create_task(path.parent, args.title, args.repo, template_path)
             if args.json:
                 print(json.dumps(result, indent=2))
             else:

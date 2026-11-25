@@ -1,4 +1,4 @@
-"""Read-only validation for workspace-local planning files."""
+"""Validation and creation of workspace-local planning files."""
 
 import os
 import re
@@ -7,10 +7,13 @@ import tempfile
 import unicodedata
 from datetime import date
 from graphlib import CycleError, TopologicalSorter
+from importlib.resources import files
 from pathlib import Path
 from typing import TypedDict
 from urllib.parse import unquote
 
+from jinja2 import StrictUndefined, TemplateError
+from jinja2.sandbox import SandboxedEnvironment
 from yaml import YAMLError, safe_load  # type: ignore[import-untyped]
 
 TASK_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}-")
@@ -202,7 +205,7 @@ def insert_index_row(index: str, row: str) -> str:
     return prefix + row + newline + "".join(lines[end:])
 
 
-def write_task(root: Path, tasks: Path, task_id: str, title: str, repository: str | None) -> dict[str, str | None]:
+def write_task(root: Path, tasks: Path, task_id: str, seed: str, repository: str | None) -> dict[str, str | None]:
     index = tasks / "INDEX.md"
     note = tasks / task_id / "seed.md"
     relative_note = note.relative_to(root).as_posix()
@@ -226,9 +229,7 @@ def write_task(root: Path, tasks: Path, task_id: str, title: str, repository: st
             note.parent.mkdir()
             try:
                 with note.open("x", encoding="utf-8") as output:
-                    output.write(f"# {title}\n")
-                    if repository is not None:
-                        output.write(f"\nRepository: `{repository}`\n")
+                    output.write(seed)
                 current = index.read_text(encoding="utf-8", newline="") if index.is_file() else None
                 if index.is_symlink() or current != original:
                     raise ValueError("The index changed during task creation.")
@@ -243,7 +244,24 @@ def write_task(root: Path, tasks: Path, task_id: str, title: str, repository: st
     return {"id": task_id, "note": relative_note, "index": "tasks/INDEX.md", "repository": repository}
 
 
-def create_task(root: Path, title: str, repository: str | None) -> dict[str, str | None]:
+def render_task_seed(root: Path, template_path: str | None, **context: str | None) -> str:
+    if template_path is None:
+        source = files("dev_workbench").joinpath("templates", "task-seed.md.jinja").read_text(encoding="utf-8")
+    else:
+        path = local_target(root, template_path)
+        if path is None or not path.is_file():
+            raise ValueError("task.seed_template must name an existing file inside the workspace.")
+        source = path.read_text(encoding="utf-8")
+    environment = SandboxedEnvironment(undefined=StrictUndefined, keep_trailing_newline=True)
+    try:
+        return environment.from_string(source).render(**context)
+    except TemplateError as error:
+        raise ValueError(f"Could not render the task seed template: {error}") from error
+
+
+def create_task(
+    root: Path, title: str, repository: str | None, template_path: str | None = None,
+) -> dict[str, str | None]:
     title = title.strip()
     ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
@@ -251,7 +269,9 @@ def create_task(root: Path, title: str, repository: str | None) -> dict[str, str
         raise ValueError("Provide a single-line task title with letters or numbers usable in a folder name.")
     if len(slug) > 120:
         raise ValueError("Choose a shorter task title.")
-    task_id = f"{date.today().isoformat()}-{slug}"
+    created = date.today().isoformat()
+    task_id = f"{created}-{slug}"
+    seed = render_task_seed(root, template_path, title=title, task_id=task_id, date=created, repository=repository)
     tasks = root / "tasks"
     if tasks.is_symlink() or (tasks.exists() and not tasks.is_dir()):
         raise ValueError("Expected a workspace-local tasks directory.")
@@ -265,6 +285,6 @@ def create_task(root: Path, title: str, repository: str | None) -> dict[str, str
             "If a previous run stopped, check its seed and index before removing the stale lock."
         ) from error
     try:
-        return write_task(root, tasks, task_id, title, repository)
+        return write_task(root, tasks, task_id, seed, repository)
     finally:
         lock.rmdir()

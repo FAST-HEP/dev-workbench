@@ -140,3 +140,32 @@ def test_task_new_reports_recovery_if_index_write_fails(tmp_path, monkeypatch, c
     assert str(note.relative_to(tmp_path)) in error
     assert not (tmp_path / "tasks/INDEX.md").exists()
     assert not (tmp_path / "tasks/.task-new.lock").exists()
+
+
+def test_task_new_renders_workspace_template(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").write_text(
+        '[task]\nseed_template = "templates/task.md.jinja"\n'
+    )
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    (templates / "task.md.jinja").write_text(
+        "# {{ title }}\n\n"
+        "ID: {{ task_id }}\n"
+        "Date: {{ date }}\n"
+        "Owner: {{ repository or 'workspace' }}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "new", "Custom seed", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (tmp_path / result["note"]).read_text() == (
+        f"# Custom seed\n\nID: {result['id']}\nDate: {result['id'][:10]}\nOwner: workspace\n"
+    )
+
+
+def test_task_new_invalid_template_leaves_planning_files_untouched(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").write_text('[task]\nseed_template = "seed.jinja"\n')
+    (tmp_path / "seed.jinja").write_text("{{ misspelled }}\n")
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "new", "Invalid template", "--json"]) == 1
+    assert "misspelled" in json.loads(capsys.readouterr().out)["error"]
+    assert not (tmp_path / "tasks").exists()

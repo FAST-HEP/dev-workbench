@@ -7,7 +7,7 @@ from pathlib import Path
 
 import tomlkit
 
-from .planning import check_planning
+from .planning import check_planning, create_task
 from .providers import discover
 from .workspace import (
     checkout,
@@ -112,6 +112,12 @@ def main(argv=None):
     planning = commands.add_parser("planning", help="Inspect local task and roadmap files")
     planning_commands = planning.add_subparsers(dest="planning_command", required=True)
     planning_commands.add_parser("check").add_argument("--json", action="store_true")
+    task = commands.add_parser("task", help="Manage local task notes")
+    task_commands = task.add_subparsers(dest="task_command", required=True)
+    new_task = task_commands.add_parser("new", help="Create a local seed and index entry")
+    new_task.add_argument("title")
+    new_task.add_argument("--repo", help="Owning repository's path in the workspace inventory")
+    new_task.add_argument("--json", action="store_true")
     discovery = commands.add_parser("discover")
     discovery.add_argument("source")
     discovery.add_argument("--all", action="store_true")
@@ -135,6 +141,17 @@ def main(argv=None):
             return int(bool(report["diagnostics"]))
         original = path.read_text(encoding="utf-8")
         document = tomlkit.parse(original)
+        if args.command == "task":
+            if args.repo is not None:
+                repositories = document.get("repositories", [])
+                if not any(repository["path"] == args.repo for repository in repositories):
+                    raise ValueError(f"Repository path is outside the accepted inventory: {args.repo}")
+            result = create_task(path.parent, args.title, args.repo)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Created {result['note']} and updated {result['index']}.")
+            return 0
         if args.command == "discover":
             return review(path, document, original, args)
         if args.command == "import-existing":
@@ -151,7 +168,10 @@ def main(argv=None):
         allowed = {"present", "missing"} if action is status else {"present"}
         return int(any(report["state"] not in allowed for report in reports))
     except (ValueError, OSError, KeyError, EOFError) as error:
-        print(f"dev-workbench: {error}", file=sys.stderr)
+        if args.command == "task" and args.json:
+            print(json.dumps({"error": str(error)}))
+        else:
+            print(f"dev-workbench: {error}", file=sys.stderr)
         return 1
 
 

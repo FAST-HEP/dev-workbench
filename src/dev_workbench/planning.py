@@ -1,6 +1,11 @@
 """Read-only validation for workspace-local planning files."""
 
+import os
 import re
+import stat
+import tempfile
+import unicodedata
+from datetime import date
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import TypedDict
@@ -10,6 +15,7 @@ from yaml import YAMLError, safe_load  # type: ignore[import-untyped]
 
 TASK_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 INDEX_HEADER = ("Notes", "Tracked in", "Status")
+EMPTY_INDEX = "# Local tasks\n\n| Notes | Tracked in | Status |\n| --- | --- | --- |\n"
 ISSUE_REFERENCE = re.compile(r"[^\s#]+#\d+(?:\s.*)?$")
 
 
@@ -169,3 +175,96 @@ def check_planning(root: Path) -> PlanningReport:
     if report["roadmap_present"]:
         check_roadmap(roadmap, tasks, indexed, diagnostics)
     return report
+
+
+def insert_index_row(index: str, row: str) -> str:
+    if not index.strip():
+        index = EMPTY_INDEX
+    lines = index.splitlines(keepends=True)
+    headers = [
+        number for number, line in enumerate(lines)
+        if line.lstrip().startswith("|")
+        and tuple(cell.strip() for cell in line.split("|")[1:4]) == INDEX_HEADER
+    ]
+    if len(headers) != 1:
+        raise ValueError("Expected one Notes, Tracked in, and Status table in tasks/INDEX.md.")
+    header = headers[0]
+    separator = lines[header + 1].strip() if header + 1 < len(lines) else ""
+    if not re.fullmatch(r"\|(?:\s*:?-+:?\s*\|){3}", separator):
+        raise ValueError("The tasks/INDEX.md table needs a Markdown separator row.")
+    end = header + 2
+    while end < len(lines) and lines[end].lstrip().startswith("|"):
+        end += 1
+    newline = "\r\n" if lines[header].endswith("\r\n") else "\n"
+    prefix = "".join(lines[:end])
+    if not prefix.endswith("\n"):
+        prefix += newline
+    return prefix + row + newline + "".join(lines[end:])
+
+
+def write_task(root: Path, tasks: Path, task_id: str, title: str, repository: str | None) -> dict[str, str | None]:
+    index = tasks / "INDEX.md"
+    note = tasks / task_id / "seed.md"
+    relative_note = note.relative_to(root).as_posix()
+    if note.parent.exists() or note.parent.is_symlink():
+        raise ValueError(f"Task already exists: {task_id}. Choose a different title.")
+    if index.is_symlink() or (index.exists() and not index.is_file()):
+        raise ValueError("Expected tasks/INDEX.md to be a regular local file.")
+    original = index.read_text(encoding="utf-8", newline="") if index.is_file() else None
+    row = f"| [{task_id}]({task_id}/seed.md) | | Seed |"
+    updated = insert_index_row(original or "", row)
+    if original is not None and f"{task_id}/seed.md)" in original:
+        raise ValueError(f"Task already exists in the index: {task_id}.")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=tasks,
+                                     prefix=".INDEX.", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(updated)
+            stream.close()
+            if original is not None:
+                temporary.chmod(stat.S_IMODE(index.stat().st_mode))
+            note.parent.mkdir()
+            try:
+                with note.open("x", encoding="utf-8") as output:
+                    output.write(f"# {title}\n")
+                    if repository is not None:
+                        output.write(f"\nRepository: `{repository}`\n")
+                current = index.read_text(encoding="utf-8", newline="") if index.is_file() else None
+                if index.is_symlink() or current != original:
+                    raise ValueError("The index changed during task creation.")
+                os.replace(temporary, index)
+            except (OSError, ValueError) as error:
+                raise ValueError(
+                    f"Could not finish creating {relative_note}: {error} "
+                    "Check the task folder and add its index row if the seed was written."
+                ) from error
+        finally:
+            temporary.unlink(missing_ok=True)
+    return {"id": task_id, "note": relative_note, "index": "tasks/INDEX.md", "repository": repository}
+
+
+def create_task(root: Path, title: str, repository: str | None) -> dict[str, str | None]:
+    title = title.strip()
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
+    if not slug or not title.isprintable():
+        raise ValueError("Provide a single-line task title with letters or numbers usable in a folder name.")
+    if len(slug) > 120:
+        raise ValueError("Choose a shorter task title.")
+    task_id = f"{date.today().isoformat()}-{slug}"
+    tasks = root / "tasks"
+    if tasks.is_symlink() or (tasks.exists() and not tasks.is_dir()):
+        raise ValueError("Expected a workspace-local tasks directory.")
+    tasks.mkdir(exist_ok=True)
+    lock = tasks / ".task-new.lock"
+    try:
+        lock.mkdir()
+    except FileExistsError as error:
+        raise ValueError(
+            "Another task creation holds tasks/.task-new.lock. "
+            "If a previous run stopped, check its seed and index before removing the stale lock."
+        ) from error
+    try:
+        return write_task(root, tasks, task_id, title, repository)
+    finally:
+        lock.rmdir()

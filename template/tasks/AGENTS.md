@@ -20,6 +20,19 @@ When a task has a tracking issue, add its URL to the index and put
 in the index. Update the index if a task moves, including into `tasks/.finished/`.
 For generated mirrors, use the workspace's sync command.
 
+## Start a task
+
+Run `dev-workbench task new "Describe the work"` to create a dated seed
+and add it to `tasks/INDEX.md`. Use `--repo <path>` to name the owning
+repository by its path in the workspace inventory. Leave the option out
+for workspace-wide work. Use `--json` for a result with `id`, `note`,
+`index`, and `repository` fields, or an `error` field if creation fails.
+
+Tasks with the same normalized title on the same day share an identifier.
+Choose a different title if that path is already in use. If the seed was
+written but the index could not be saved, follow the recovery message and
+check the index with `dev-workbench planning check`.
+
 ## Validate the local files
 
 Run `dev-workbench planning check` for a terminal report or

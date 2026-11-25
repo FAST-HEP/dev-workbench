@@ -25,7 +25,7 @@ add a pointer to it in the root `AGENTS.md`.
 
 ## Dev Workbench development
 
-This repository tracks `tasks/AGENTS.md` as a symlink to the shared template.
+This repository's `tasks/AGENTS.md` points readers to the shared template.
 Update the template when the shared workflow changes. To seed a local index:
 
 ```sh

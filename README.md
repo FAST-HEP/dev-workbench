@@ -68,9 +68,9 @@ you want to initialize declared paths as submodules.
 
 ## Local planning
 
-Keep task notes and planning files in the ignored `tasks/` directory and use
-issues to share work. Copier seeds local guidance and an index for new
-workspaces. Existing workspaces can use their current planning files.
+Keep task notes and planning files local under `tasks/` and use issues to
+share work. Copier seeds a trackable `tasks/AGENTS.md` and an ignored index
+for new workspaces. Existing workspaces can use their current planning files.
 
 Run `pixi run dev-workbench planning check` to validate the local index and
 optional roadmap. Add `--json` for a machine-readable report. See the

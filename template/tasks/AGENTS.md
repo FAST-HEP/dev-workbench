@@ -1,7 +1,8 @@
 # Local planning
 
-Keep task notes, the index, roadmap data, and issue mirrors under the ignored
-`tasks/` directory. Put shared work in its owning repository's issue. The
+Track this guidance so collaborators can customize it. Keep task notes, the
+index, roadmap data, and issue mirrors local under `tasks/`. Put shared work
+in its owning repository's issue. The
 issue becomes authoritative once a local task has a tracking issue. Keep
 durable designs and documentation in the appropriate repository.
 

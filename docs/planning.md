@@ -6,23 +6,28 @@ Copier installs that same guidance as `tasks/AGENTS.md`.
 
 ## Bootstrap and adoption
 
-Copier creates `tasks/AGENTS.md` and an empty `tasks/INDEX.md`. Its ignore
-rules keep both files local, and template updates preserve existing copies.
-The root guidance points agents to `tasks/AGENTS.md`. Existing workspaces can
-keep their planning files, add `/tasks/` to their root `.gitignore`, and copy
-the [starter guidance](../template/tasks/AGENTS.md) into `tasks/AGENTS.md`
-if they have no local guidance yet. Add a pointer in the root `AGENTS.md` to
-read it before creating or updating tasks.
+Copier creates a workspace-owned `tasks/AGENTS.md` and an empty local
+`tasks/INDEX.md`. Commit the guidance so collaborators can use and customize
+it. Copier updates preserve both files when they already exist.
+
+Existing workspaces can keep their planning files and use these root
+`.gitignore` rules:
+
+```gitignore
+/tasks/*
+!/tasks/AGENTS.md
+```
+
+Replace any whole-directory ignore rule for `tasks/` so Git can see the
+exception. If the workspace needs planning guidance, copy the
+[starter guidance](../template/tasks/AGENTS.md) to `tasks/AGENTS.md` and
+add a pointer to it in the root `AGENTS.md`.
 
 ## Dev Workbench development
 
-Use the tracked guidance directly in this repo's ignored planning area:
+This repository tracks `tasks/AGENTS.md` as a symlink to the shared template.
+Update the template when the shared workflow changes. To seed a local index:
 
 ```sh
-mkdir -p tasks
-[ -e tasks/AGENTS.md ] || ln -s ../template/tasks/AGENTS.md tasks/AGENTS.md
 [ -e tasks/INDEX.md ] || cp template/tasks/INDEX.md tasks/INDEX.md
 ```
-
-Update the tracked template when the shared workflow changes. Keep task notes
-and index entries under the local `tasks/` directory.

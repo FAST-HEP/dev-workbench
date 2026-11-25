@@ -72,6 +72,7 @@ Keep task notes and planning files local under `tasks/` and use issues to
 share work. Copier seeds a trackable `tasks/AGENTS.md` and an ignored index
 for new workspaces. Existing workspaces can use their current planning files.
 
+Start a local note with `pixi run dev-workbench task new "Describe the work"`.
 Run `pixi run dev-workbench planning check` to validate the local index and
 optional roadmap. Add `--json` for a machine-readable report. See the
 [local planning guide](docs/planning.md) for supported file formats.

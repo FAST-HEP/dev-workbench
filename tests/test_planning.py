@@ -66,3 +66,77 @@ def test_planning_check_reports_local_defects(tmp_path, monkeypatch, capsys):
     assert main(["planning", "check"]) == 1
     summary = capsys.readouterr().out
     assert all(issue["message"] in summary for issue in report["diagnostics"])
+
+
+def test_task_new_creates_first_seed_and_index(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").write_text(
+        '[[repositories]]\npath = "repos/flow"\nurl = "git@example.org:flow.git"\n'
+    )
+    (tmp_path / "repos/flow").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "repos/flow")
+
+    assert main(["task", "new", "Inspect café | pipeline", "--repo", "repos/flow", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["id"].endswith("-inspect-cafe-pipeline")
+    assert result["repository"] == "repos/flow"
+    note = tmp_path / result["note"]
+    assert note.read_text().startswith("# Inspect café | pipeline\n")
+    assert "repos/flow" in note.read_text()
+    index = tmp_path / result["index"]
+    assert result["id"] in index.read_text()
+    assert main(["planning", "check", "--json"]) == 0
+    assert not json.loads(capsys.readouterr().out)["diagnostics"]
+
+
+def test_task_new_preserves_existing_index_and_rejects_duplicate(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    index = tasks / "INDEX.md"
+    original = (
+        "# My tasks\n\n"
+        "| Notes | Tracked in | Status |\n"
+        "| --- | --- | --- |\n"
+        "| Issue only | | done |\n\n"
+        "| Repository | Notes |\n"
+        "| --- | --- |\n"
+        "| flow | preserve |\n"
+    )
+    index.write_text(original)
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["task", "new", "Write notes"]) == 0
+    assert "seed.md" in capsys.readouterr().out
+    updated = index.read_text()
+    seed_row = next(line for line in updated.splitlines() if "write-notes/seed.md" in line)
+    assert updated.replace(seed_row + "\n", "") == original
+    note = next(tasks.glob("*/seed.md"))
+    note.write_text("Keep my edits\n")
+    assert main(["task", "new", "Write notes", "--json"]) == 1
+    assert "already exists" in json.loads(capsys.readouterr().out)["error"]
+    assert note.read_text() == "Keep my edits\n"
+    assert index.read_text() == updated
+
+
+def test_task_new_rejects_unregistered_repository(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "new", "New task", "--repo", "missing", "--json"]) == 1
+    assert "accepted inventory" in json.loads(capsys.readouterr().out)["error"]
+    assert not (tmp_path / "tasks").exists()
+
+
+def test_task_new_reports_recovery_if_index_write_fails(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    monkeypatch.chdir(tmp_path)
+
+    def fail_replace(*args):
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr("os.replace", fail_replace)
+    assert main(["task", "new", "Recover this task", "--json"]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    note, = (tmp_path / "tasks").glob("*/seed.md")
+    assert str(note.relative_to(tmp_path)) in error
+    assert not (tmp_path / "tasks/INDEX.md").exists()
+    assert not (tmp_path / "tasks/.task-new.lock").exists()

@@ -2,6 +2,7 @@ _subdirectory: template
 _skip_if_exists:
   - tasks/AGENTS.md
   - tasks/INDEX.md
+  - .workbench/templates/task-seed.md.jinja
 
 workspace_name:
   type: str

@@ -12,6 +12,7 @@ import tomlkit
 import typer
 from tomlkit.items import Table
 
+from .issues import draft_issue, link_task
 from .planning import check_planning, create_task
 from .providers import discover
 from .workspace import (
@@ -28,9 +29,11 @@ from .workspace import (
 )
 
 app = typer.Typer(add_completion=False, help=__doc__, pretty_exceptions_show_locals=False)
+issue_app = typer.Typer(help="Draft or inspect tracking issues", no_args_is_help=True)
 task_app = typer.Typer(help="Manage local task notes", no_args_is_help=True)
 planning_app = typer.Typer(help="Inspect local task and roadmap files", no_args_is_help=True)
 app.add_typer(task_app, name="task")
+app.add_typer(issue_app, name="issue")
 app.add_typer(planning_app, name="planning")
 
 JsonOutput = Annotated[bool, typer.Option("--json", help="Write a machine-readable result.")]
@@ -235,6 +238,34 @@ def task_new(
             print(json.dumps(result, indent=2))
         else:
             print(f"Created {result['note']} and updated {result['index']}.")
+
+
+@issue_app.command("draft")
+def issue_draft(task_id: str, json_output: JsonOutput = False):
+    """Render a reviewable issue draft from an indexed task note."""
+    with command_errors(json_errors=json_output):
+        root = find_manifest(Path.cwd()).parent
+        result = draft_issue(root, task_id)
+        if json_output:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"# {result['title']}")
+            if result["body"]:
+                print(f"\n{result['body']}")
+
+
+@task_app.command("link")
+def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
+    """Record an existing issue in a task note and its index entry."""
+    with command_errors(json_errors=json_output):
+        root = find_manifest(Path.cwd()).parent
+        result = link_task(root, task_id, issue_url)
+        if json_output:
+            print(json.dumps(result, indent=2))
+        elif result["changed"]:
+            print(f"Linked {task_id} to {result['issue_url']} in {result['note']} and {result['index']}.")
+        else:
+            print(f"{task_id} is already linked to {result['issue_url']}.")
 
 
 def main(argv=None):

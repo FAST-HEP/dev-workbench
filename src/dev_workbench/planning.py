@@ -5,6 +5,7 @@ import re
 import stat
 import tempfile
 import unicodedata
+from contextlib import contextmanager
 from datetime import date
 from graphlib import CycleError, TopologicalSorter
 from importlib.resources import files
@@ -55,6 +56,14 @@ def task_folder(reference: Path) -> Path | None:
     return None
 
 
+def index_reference(notes: str) -> str | None:
+    code = re.fullmatch(r"`([^`]+)`", notes.strip())
+    if code:
+        return code[1]
+    link = re.fullmatch(r"\[[^\]]*\]\(([^)]*)\)", notes.strip())
+    return unquote(link[1].split("#", 1)[0]) if link else None
+
+
 def index_paths(index: Path, tasks: Path, diagnostics: list[Diagnostic]) -> set[Path]:
     indexed: set[Path] = set()
     in_table = False
@@ -70,14 +79,8 @@ def index_paths(index: Path, tasks: Path, diagnostics: list[Diagnostic]) -> set[
             continue
         if not in_table:
             continue
-        notes = cells[1].strip()
-        code = re.fullmatch(r"`([^`]+)`", notes)
-        link = re.fullmatch(r"\[[^\]]*\]\(([^)]*)\)", notes)
-        if code:
-            reference = code[1]
-        elif link:
-            reference = unquote(link[1].split("#", 1)[0])
-        else:
+        reference = index_reference(cells[1])
+        if reference is None:
             continue
         target = local_target(tasks, reference)
         location = f"tasks/INDEX.md:{number}"
@@ -180,10 +183,7 @@ def check_planning(root: Path) -> PlanningReport:
     return report
 
 
-def insert_index_row(index: str, row: str) -> str:
-    if not index.strip():
-        index = EMPTY_INDEX
-    lines = index.splitlines(keepends=True)
+def index_table_bounds(lines: list[str]) -> tuple[int, int, int]:
     headers = [
         number for number, line in enumerate(lines)
         if line.lstrip().startswith("|")
@@ -198,6 +198,12 @@ def insert_index_row(index: str, row: str) -> str:
     end = header + 2
     while end < len(lines) and lines[end].lstrip().startswith("|"):
         end += 1
+    return header, header + 2, end
+
+
+def insert_index_row(index: str, row: str) -> str:
+    lines = (index if index.strip() else EMPTY_INDEX).splitlines(keepends=True)
+    header, _, end = index_table_bounds(lines)
     newline = "\r\n" if lines[header].endswith("\r\n") else "\n"
     prefix = "".join(lines[:end])
     if not prefix.endswith("\n"):
@@ -276,15 +282,21 @@ def create_task(
     if tasks.is_symlink() or (tasks.exists() and not tasks.is_dir()):
         raise ValueError("Expected a workspace-local tasks directory.")
     tasks.mkdir(exist_ok=True)
+    with task_write_lock(tasks):
+        return write_task(root, tasks, task_id, seed, repository)
+
+
+@contextmanager
+def task_write_lock(tasks: Path):
     lock = tasks / ".task-new.lock"
     try:
         lock.mkdir()
     except FileExistsError as error:
         raise ValueError(
-            "Another task creation holds tasks/.task-new.lock. "
+            "Another task update holds tasks/.task-new.lock. "
             "If a previous run stopped, check its seed and index before removing the stale lock."
         ) from error
     try:
-        return write_task(root, tasks, task_id, seed, repository)
+        yield
     finally:
         lock.rmdir()

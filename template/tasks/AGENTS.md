@@ -33,6 +33,20 @@ Choose a different title if that path is already in use. If the seed was
 written but the index could not be saved, follow the recovery message and
 check the index with `dev-workbench planning check`.
 
+## Draft and link a tracking issue
+
+Run `dev-workbench issue draft <task-id>` to review the title and Markdown body
+from the task's indexed note. Start the note with a level-one heading. Review
+the draft before filing the issue in its owning repository. Add `--json` for
+`id`, `note`, `title`, and `body`.
+
+After filing, run `dev-workbench task link <task-id> <issue-url>` to record
+the issue in the note and index. The same URL can be linked again safely.
+If a write was interrupted, review both files and retry with that URL.
+A different link requires manual review. With `--json`, the result includes
+`id`, `issue_url`, `note`, `index`, and whether anything `changed`. Both
+commands report failures as an `error` field in JSON mode.
+
 ## Validate the local files
 
 Run `dev-workbench planning check` for a terminal report or

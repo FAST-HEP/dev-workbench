@@ -169,3 +169,77 @@ def test_task_new_invalid_template_leaves_planning_files_untouched(tmp_path, mon
     assert main(["task", "new", "Invalid template", "--json"]) == 1
     assert "misspelled" in json.loads(capsys.readouterr().out)["error"]
     assert not (tmp_path / "tasks").exists()
+
+
+def test_issue_draft_and_task_link_complete_local_flow(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "new", "Plan the first issue", "--json"]) == 0
+    task = json.loads(capsys.readouterr().out)
+    note = tmp_path / task["note"]
+    index = tmp_path / task["index"]
+    seed = "# Plan the first issue\n\n## Goal\n\nReview the import flow.\n"
+    note.write_text(seed)
+    original_index = index.read_text()
+    (note.parent / "private.md").write_text("Exclude this unrelated note.\n")
+
+    assert main(["issue", "draft", task["id"], "--json"]) == 0
+    draft = json.loads(capsys.readouterr().out)
+    assert draft["title"] == "Plan the first issue"
+    assert draft["body"] == "## Goal\n\nReview the import flow."
+    assert main(["issue", "draft", task["id"]]) == 0
+    assert capsys.readouterr().out == f"# {draft['title']}\n\n{draft['body']}\n"
+    assert note.read_text() == seed
+    assert index.read_text() == original_index
+
+    url = "https://gitlab.example.org/team/project/-/issues/42"
+    assert main(["task", "link", task["id"], url, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["changed"]
+    linked_note = note.read_text()
+    linked_index = index.read_text()
+    assert f"> Tracked in: {url}" in linked_note
+    assert f"| <{url}> | Seed |" in linked_index
+
+    assert main(["task", "link", task["id"], url, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["changed"] is False
+    assert main(["task", "link", task["id"], url.replace("42", "43"), "--json"]) == 1
+    assert "already linked" in json.loads(capsys.readouterr().out)["error"]
+    assert note.read_text() == linked_note
+    assert index.read_text() == linked_index
+
+
+def test_task_link_recovers_when_only_the_note_was_updated(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    tasks = tmp_path / "tasks"
+    task_id = "2026-11-25-existing"
+    note = tasks / ".finished" / task_id / "notes.md"
+    note.parent.mkdir(parents=True)
+    url = "https://github.com/example/project/issues/10"
+    note.write_text(f"# Existing task\n\n> Tracked in: {url}\n\nKeep the note.\n")
+    index = tasks / "INDEX.md"
+    index.write_text(
+        "| Notes | Tracked in | Status |\n"
+        "| --- | --- | --- |\n"
+        f"| [Existing task](.finished/{task_id}/notes.md) | | done \\| verified |\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "link", task_id, url, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["changed"]
+    assert f"| <{url}> | done \\| verified |" in index.read_text()
+    assert note.read_text().count("> Tracked in:") == 1
+
+
+def test_task_link_rejects_credentials_before_writing(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "new", "Safe issue link", "--json"]) == 0
+    task = json.loads(capsys.readouterr().out)
+    note = tmp_path / task["note"]
+    index = tmp_path / task["index"]
+    before = (note.read_bytes(), index.read_bytes())
+
+    assert main(["task", "link", task["id"], "https://token@example.org/repo/issues/1", "--json"]) == 1
+    response = capsys.readouterr()
+    assert "credentials" in json.loads(response.out)["error"]
+    assert "token@example.org" not in response.out + response.err
+    assert (note.read_bytes(), index.read_bytes()) == before

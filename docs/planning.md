@@ -41,9 +41,16 @@ the workspace template.
 
 ## Dev Workbench development
 
-This repository's `tasks/AGENTS.md` points readers to the shared template.
-Update the template when the shared workflow changes. To seed a local index:
+This repository's `tasks/AGENTS.md` points to the shared template. Update
+that template when the common workflow changes.
 
-```sh
-[ -e tasks/INDEX.md ] || cp template/tasks/INDEX.md tasks/INDEX.md
-```
+Run `pixi run copier-refresh` to render the current working-tree template,
+including uncommitted changes. The task refreshes the rendered seed under
+`build/copier-local/`, initializes a missing local manifest and index, and
+points the manifest at the generated seed unless you selected a custom one.
+Existing index content and repository inventory are preserved. Run it again
+after editing the Copier template, then exercise the result with
+`pixi run dev-workbench task new "Describe the work"`.
+
+Run `pixi run copier-check` for the template checks. They render a fresh
+snapshot of the working tree, so they also exercise uncommitted changes.

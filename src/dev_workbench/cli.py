@@ -13,7 +13,7 @@ import typer
 from tomlkit.items import Table
 
 from .issues import draft_issue, link_task
-from .planning import check_planning, create_task
+from .planning import check_planning, create_task, show_roadmap
 from .providers import discover
 from .workspace import (
     checkout,
@@ -32,9 +32,11 @@ app = typer.Typer(add_completion=False, help=__doc__, pretty_exceptions_show_loc
 issue_app = typer.Typer(help="Draft or inspect tracking issues", no_args_is_help=True)
 task_app = typer.Typer(help="Manage local task notes", no_args_is_help=True)
 planning_app = typer.Typer(help="Inspect local task and roadmap files", no_args_is_help=True)
+roadmap_app = typer.Typer(help="Inspect the workspace roadmap", no_args_is_help=True)
 app.add_typer(task_app, name="task")
 app.add_typer(issue_app, name="issue")
 app.add_typer(planning_app, name="planning")
+app.add_typer(roadmap_app, name="roadmap")
 
 JsonOutput = Annotated[bool, typer.Option("--json", help="Write a machine-readable result.")]
 
@@ -210,6 +212,34 @@ def planning_check(json_output: JsonOutput = False):
             print("Local planning files passed validation.")
         else:
             print("No local task index or roadmap found.")
+        if report["diagnostics"]:
+            raise typer.Exit(1)
+
+
+@roadmap_app.command("show")
+def roadmap_show(json_output: JsonOutput = False):
+    """Show dependency order and ready work from the local roadmap."""
+    with command_errors(json_errors=json_output):
+        report = show_roadmap(find_manifest(Path.cwd()).parent)
+        if json_output:
+            print(json.dumps(report, indent=2))
+        elif report["diagnostics"]:
+            for diagnostic in report["diagnostics"]:
+                print(f"{diagnostic['path']}: {diagnostic['message']}", file=sys.stderr)
+        elif not report["roadmap_present"]:
+            print("No local roadmap found.")
+        else:
+            print(f"Ready: {', '.join(report['ready']) or 'none'}")
+            for item in report["items"]:
+                state = item["status"]
+                if item["ready"]:
+                    state += ", ready"
+                elif item["blocked_by"]:
+                    state += f", waiting for {', '.join(item['blocked_by'])}"
+                label = item["id"]
+                if item["title"] != label:
+                    label += f": {item['title']}"
+                print(f"{label} [{state}]")
         if report["diagnostics"]:
             raise typer.Exit(1)
 

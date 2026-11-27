@@ -17,6 +17,7 @@ fasthep-dev-workbench = { path = ".", editable = true }
 [tasks]
 copier-refresh = { cmd = "python scripts/refresh_copier.py", cwd = "." }
 copier-check = "python -m pytest -q tests/test_template.py"
+roadmap = "dev-workbench roadmap show"
 lint = "ruff check ."
 typecheck = "mypy src"
 test = "python -m pytest -q"

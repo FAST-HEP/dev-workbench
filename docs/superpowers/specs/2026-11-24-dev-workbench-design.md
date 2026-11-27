@@ -26,13 +26,18 @@ Support individual repositories, GitHub organisations, and GitLab groups on conf
 
 Complete all API pages before presenting changes. A failed page aborts the discovery run before any import. Show additions, conflicts, and entries that disappeared from discovery. Leave disappeared entries and their checkouts in place pending review.
 
-Prompt for each eligible addition with `y` to accept, `n` or Enter to skip, and `s` to stop successfully and save choices already accepted. Skipped and unreviewed candidates can reappear on the next run. Save accepted choices in one manifest write. With `--all`, confirm the eligible count and source first. For example, “Add all 18 repositories from gitlab.example.org/group to .dev-workbench.toml? Checkouts happen separately. [y/N]” If confirmation is needed and no terminal is available, exit before writing. Import changes the manifest. Checkout is a separate command.
+Prompt for each eligible addition with `y` to accept, `n` or Enter to skip, and `s` to stop successfully and save choices already accepted. Skipped and unreviewed candidates can reappear on the next run. Record answers in a private temporary file, apply accepted choices from that file in one manifest write, and discard it when the run ends. A retry starts with a fresh review. With `--all`, confirm the eligible count and source first. For example, “Add all 18 repositories from gitlab.example.org/group to .dev-workbench.toml? Checkouts happen separately. [y/N]” If confirmation is needed and no terminal is available, exit before writing. Import changes the manifest. Checkout is a separate command.
 
 To adopt an existing workspace, `import-existing` offers entries from the root
 `.gitmodules` file, including uninitialized submodules, and repositories with an
 `origin` remote in immediate child directories. Declared submodules can have
 deeper paths. The command uses the same per-repository review and preserves
 existing inventory entries and checkouts.
+
+Both commands support a read-only `--preview` and structured `--json`
+reports. JSON output includes candidates, conflicts, existing matches, and
+the differences from remote discovery. Interactive reports also record
+accepted, skipped, and unreviewed candidates. Send prompts to stderr.
 
 ## Authentication
 

@@ -143,3 +143,105 @@ def test_import_existing_offers_declared_submodules_and_direct_checkouts(tmp_pat
     assert main(["import-existing"]) == 0
     assert len(prompts) == 2
     assert manifest.read_text() == imported
+
+
+def test_import_existing_preview_reports_candidates_existing_and_conflicts(tmp_path, monkeypatch, capsys):
+    git("init", tmp_path)
+    manifest = tmp_path / ".dev-workbench.toml"
+    original = '[[repositories]]\npath = "managed"\nurl = "git@example.org:team/managed.git"\n'
+    manifest.write_text(original)
+    for name in ("managed", "candidate", "conflict"):
+        repo = tmp_path / name
+        git("init", repo)
+        git("-C", repo, "remote", "add", "origin", f"git@example.org:team/{name}.git")
+    (tmp_path / ".gitmodules").write_text(
+        '[submodule "conflict"]\n  path = conflict\n  url = git@example.org:other/conflict.git\n'
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    git("init", tmp_path / "no-origin")
+    assert main(["import-existing", "--preview", "--json"]) == 0
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert "no-origin" in captured.err
+    assert result["mode"] == "preview"
+    assert [entry["path"] for entry in result["candidates"]] == ["candidate"]
+    assert [entry["path"] for entry in result["existing"]] == ["managed"]
+    assert [(entry["path"], entry["reason"]) for entry in result["conflicts"]] == [
+        ("conflict", "remote-mismatch")
+    ]
+    assert manifest.read_text() == original
+
+
+def test_import_existing_applies_private_decisions_and_removes_file(tmp_path, monkeypatch, capsys):
+    from dev_workbench.workspace import save_manifest
+
+    manifest = tmp_path / ".dev-workbench.toml"
+    manifest.touch()
+    for name in ("accept", "skip", "stop"):
+        repo = tmp_path / name
+        git("init", repo)
+        git("-C", repo, "remote", "add", "origin", f"git@example.org:team/{name}.git")
+    answers = iter(("y", "", "s"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    def inspect_decisions(*args):
+        journal, = tmp_path.glob("dev-workbench-decisions-*")
+        assert journal.stat().st_mode & 0o077 == 0
+        assert journal.read_text().splitlines() == ["y", "n", "s"]
+        save_manifest(*args)
+
+    monkeypatch.setattr("dev_workbench.imports.save_manifest", inspect_decisions)
+    assert main(["import-existing", "--json"]) == 0
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert "Import accept? [y/N/s]" in captured.err
+    assert [entry["path"] for entry in report["accepted"]] == ["accept"]
+    assert [entry["path"] for entry in report["skipped"]] == ["skip"]
+    assert [entry["path"] for entry in report["unreviewed"]] == ["stop"]
+    assert report["stopped"]
+    assert 'path = "accept"' in manifest.read_text()
+    assert list(tmp_path.glob("dev-workbench-decisions-*")) == []
+
+
+def test_discovery_preview_is_read_only_and_reports_missing(tmp_path, monkeypatch, capsys):
+    manifest = tmp_path / ".dev-workbench.toml"
+    original = (
+        '[[sources]]\nprovider = "github"\nnamespace = "example"\n'
+        '[[repositories]]\npath = "old"\nurl = "git@github.com:example/old.git"\nsource = "example"\n'
+    )
+    manifest.write_text(original)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    monkeypatch.setattr("dev_workbench.cli.discover", lambda *args: [
+        ("new", "git@github.com:example/new.git"),
+    ])
+    assert main(["discover", "example", "--preview", "--json", "--token-file", "token"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [entry["path"] for entry in report["candidates"]] == ["new"]
+    assert [entry["path"] for entry in report["missing"]] == ["old"]
+    assert manifest.read_text() == original
+
+
+def test_discover_json_routes_credential_prompts_to_stderr(tmp_path, monkeypatch, capsys):
+    from dev_workbench.providers import credential
+
+    manifest = tmp_path / ".dev-workbench.toml"
+    manifest.write_text('[[sources]]\nprovider = "gitlab"\nnamespace = "example"\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "1")
+
+    def discover(source, credentials):
+        assert credential(source["provider"], "gitlab.com", credentials) is None
+        return [("new", "git@gitlab.com:example/new.git")]
+
+    monkeypatch.setattr("dev_workbench.cli.discover", discover)
+    assert main(["discover", "example", "--preview", "--json"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["candidates"][0]["path"] == "new"
+    assert "Credentials for gitlab.com" in output.err
+    assert "Choose 1, 2, or 3:" in output.err

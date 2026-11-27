@@ -12,24 +12,26 @@ def credential(provider, host, args):
     if args.token_file:
         token = Path(args.token_file).read_text(encoding="utf-8").strip()
     else:
+        prompt = getattr(args, "prompt", input)
+        output = getattr(args, "output", sys.stdout)
         choice = args.auth
         if not choice:
             if not sys.stdin.isatty():
                 raise ValueError("Select a credential with --token-file or --auth.")
-            print(f"Credentials for {host}")
-            print("1. Use the active CLI credential (may have broad access or come from the environment)")
-            print("2. Enter a dedicated fine-grained token")
-            print("3. Read a token file")
-            choice = input("Choose 1, 2, or 3: ").strip()
+            print(f"Credentials for {host}", file=output)
+            print("1. Use the active CLI credential (may have broad access or come from the environment)", file=output)
+            print("2. Enter a dedicated fine-grained token", file=output)
+            print("3. Read a token file", file=output)
+            choice = prompt("Choose 1, 2, or 3: ").strip()
         if choice in {"1", "cli"}:
-            print(f"Using the active credential for {host}. It may have broad permissions.")
+            print(f"Using the active credential for {host}. It may have broad permissions.", file=output)
             return None if provider == "gitlab" else cli_token(host)
         elif choice in {"2", "prompt"}:
             if not sys.stdin.isatty():
                 raise ValueError("Entering a token requires a terminal.")
             token = getpass(f"Token for {host}: ").strip()
         elif choice == "3":
-            token = Path(input("Token file: ").strip()).expanduser().read_text(encoding="utf-8").strip()
+            token = Path(prompt("Token file: ").strip()).expanduser().read_text(encoding="utf-8").strip()
         else:
             raise ValueError("Select a credential with --token-file or --auth.")
     if not token:

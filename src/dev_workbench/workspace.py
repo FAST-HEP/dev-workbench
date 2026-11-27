@@ -4,6 +4,7 @@ import os
 import posixpath
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -117,7 +118,7 @@ def existing_repositories(root):
             continue
         remote = git("-C", child, "remote", "get-url", "origin")
         if remote.returncode or not remote.stdout.strip():
-            print(f"Skipping {child.name}: no origin remote.")
+            print(f"Skipping {child.name}: no origin remote.", file=sys.stderr)
             continue
         declared[child.name] = remote.stdout.strip()
     return list(declared.items())

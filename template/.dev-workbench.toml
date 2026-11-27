@@ -1,5 +1,9 @@
 # Add [[repositories]] entries with a url and a workspace-relative path.
 # Add [[sources]] entries with a provider and a namespace to discover repositories.
 
+# Workspace-relative location for temporary review and research clones.
+[workspace]
+external_dir = "external"
+
 [task]
 seed_template = ".workbench/templates/task-seed.md.jinja"

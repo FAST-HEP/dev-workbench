@@ -243,3 +243,75 @@ def test_task_link_rejects_credentials_before_writing(tmp_path, monkeypatch, cap
     assert "credentials" in json.loads(response.out)["error"]
     assert "token@example.org" not in response.out + response.err
     assert (note.read_bytes(), index.read_bytes()) == before
+
+
+def test_roadmap_show_orders_dependencies_without_blocking_on_soft_ones(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    roadmap = tasks / "roadmap.yaml"
+    roadmap.write_text(
+        "nodes:\n"
+        "  blocked-work:\n"
+        "    depends_on: [open-dependency]\n"
+        "  soft-work:\n"
+        "    title: Soft dependency example\n"
+        "    depends_on: [completed]\n"
+        "    soft_depends_on: [open-dependency]\n"
+        "  future:\n"
+        "    status: deferred\n"
+        "  open-dependency: {}\n"
+        "  completed:\n"
+        "    status: done\n"
+    )
+    before = roadmap.read_bytes()
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["roadmap", "show", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["roadmap_present"] and not report["diagnostics"]
+    assert report["ready"] == ["open-dependency", "soft-work"]
+    items = {item["id"]: item for item in report["items"]}
+    order = list(items)
+    assert order.index("open-dependency") < order.index("blocked-work")
+    assert order.index("open-dependency") < order.index("soft-work")
+    assert items["blocked-work"]["blocked_by"] == ["open-dependency"]
+    assert items["soft-work"]["blocked_by"] == []
+    assert items["soft-work"]["soft_depends_on"] == ["open-dependency"]
+
+    assert main(["roadmap", "show"]) == 0
+    human = capsys.readouterr().out
+    assert "Ready: open-dependency, soft-work" in human
+    assert "Soft dependency example" in human
+    assert "waiting for open-dependency" in human
+    assert roadmap.read_bytes() == before
+
+
+def test_roadmap_show_reuses_planning_diagnostics(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    (tasks / "roadmap.yaml").write_text(
+        "nodes:\n"
+        "  one:\n"
+        "    depends_on: [missing, two]\n"
+        "  two:\n"
+        "    soft_depends_on: [one]\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["planning", "check", "--json"]) == 1
+    validated = json.loads(capsys.readouterr().out)
+    assert main(["roadmap", "show", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["diagnostics"] == validated["diagnostics"]
+    assert report["items"] == report["ready"] == []
+
+
+def test_roadmap_show_handles_workspace_without_roadmap(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev-workbench.toml").touch()
+    monkeypatch.chdir(tmp_path)
+    assert main(["roadmap", "show", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "roadmap_present": False, "diagnostics": [], "items": [], "ready": [],
+    }
+    assert not (tmp_path / "tasks").exists()

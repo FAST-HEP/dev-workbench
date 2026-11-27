@@ -35,6 +35,23 @@ class PlanningReport(TypedDict):
     diagnostics: list[Diagnostic]
 
 
+class RoadmapItem(TypedDict):
+    id: str
+    title: str
+    status: str
+    depends_on: list[str]
+    soft_depends_on: list[str]
+    blocked_by: list[str]
+    ready: bool
+
+
+class RoadmapReport(TypedDict):
+    roadmap_present: bool
+    diagnostics: list[Diagnostic]
+    items: list[RoadmapItem]
+    ready: list[str]
+
+
 def add_diagnostic(diagnostics: list[Diagnostic], code: str, path: str, message: str) -> None:
     diagnostics.append({"code": code, "path": path, "message": message})
 
@@ -107,7 +124,7 @@ def string_list(node, field: str, location: str, diagnostics: list[Diagnostic]) 
     return []
 
 
-def check_roadmap(roadmap: Path, tasks: Path, indexed: set[Path], diagnostics: list[Diagnostic]) -> None:
+def check_roadmap(roadmap: Path, tasks: Path, indexed: set[Path], diagnostics: list[Diagnostic]) -> list[RoadmapItem]:
     path = "tasks/roadmap.yaml"
     try:
         graph = safe_load(roadmap.read_text(encoding="utf-8"))
@@ -116,24 +133,37 @@ def check_roadmap(roadmap: Path, tasks: Path, indexed: set[Path], diagnostics: l
         if mark is not None:
             path += f":{mark.line + 1}"
         add_diagnostic(diagnostics, "invalid-roadmap-yaml", path, "Could not parse the roadmap YAML.")
-        return
+        return []
     nodes = graph.get("nodes") if isinstance(graph, dict) else None
     if not isinstance(nodes, dict):
         add_diagnostic(diagnostics, "invalid-roadmap", path, "Expected a roadmap with a nodes mapping.")
-        return
+        return []
     sorter: TopologicalSorter[str] = TopologicalSorter()
+    items: dict[str, RoadmapItem] = {}
     for name, node in nodes.items():
         if not isinstance(name, str) or not isinstance(node, dict):
             add_diagnostic(diagnostics, "invalid-roadmap-node", path, "Expected named roadmap node mappings.")
             continue
         location = f"{path} ({name})"
         sorter.add(name)
-        for field in ("depends_on", "soft_depends_on"):
-            for dependency in string_list(node, field, location, diagnostics):
-                if dependency not in nodes:
-                    add_diagnostic(diagnostics, "unknown-dependency", location, f"Unknown dependency: {dependency}")
-                else:
-                    sorter.add(name, dependency)
+        status = node.get("status", "open")
+        title = node.get("title")
+        hard = string_list(node, "depends_on", location, diagnostics)
+        soft = string_list(node, "soft_depends_on", location, diagnostics)
+        items[name] = {
+            "id": name,
+            "title": title if isinstance(title, str) and title.strip() else name,
+            "status": status if isinstance(status, str) else "unknown",
+            "depends_on": hard,
+            "soft_depends_on": soft,
+            "blocked_by": [],
+            "ready": False,
+        }
+        for dependency in (*hard, *soft):
+            if dependency not in nodes:
+                add_diagnostic(diagnostics, "unknown-dependency", location, f"Unknown dependency: {dependency}")
+            else:
+                sorter.add(name, dependency)
         for source in string_list(node, "sources", location, diagnostics):
             if source.startswith(("https://", "http://")) or ISSUE_REFERENCE.fullmatch(source):
                 continue
@@ -149,13 +179,20 @@ def check_roadmap(roadmap: Path, tasks: Path, indexed: set[Path], diagnostics: l
             if folder is not None and folder not in indexed:
                 add_diagnostic(diagnostics, "unindexed-roadmap-source", location, f"Source task is not indexed: {source}")
     try:
-        sorter.prepare()
+        order = list(sorter.static_order())
     except CycleError as error:
         cycle = " -> ".join(error.args[1])
         add_diagnostic(diagnostics, "dependency-cycle", path, f"Dependency cycle: {cycle}")
+        return []
+    if diagnostics:
+        return []
+    for item in items.values():
+        item["blocked_by"] = [dependency for dependency in item["depends_on"] if items[dependency]["status"] != "done"]
+        item["ready"] = item["status"] in {"open", "in_progress"} and not item["blocked_by"]
+    return [items[name] for name in order]
 
 
-def check_planning(root: Path) -> PlanningReport:
+def inspect_planning(root: Path) -> tuple[PlanningReport, list[RoadmapItem]]:
     tasks = root / "tasks"
     diagnostics: list[Diagnostic] = []
     index = tasks / "INDEX.md"
@@ -163,7 +200,7 @@ def check_planning(root: Path) -> PlanningReport:
     report: PlanningReport = {"index_present": False, "roadmap_present": False, "diagnostics": diagnostics}
     if tasks.is_symlink() or not tasks.resolve().is_relative_to(root):
         add_diagnostic(diagnostics, "invalid-task-directory", "tasks", "Expected a workspace-local tasks directory.")
-        return report
+        return report, []
     for file in (index, roadmap):
         if file.is_symlink() or (file.exists() and not file.is_file()):
             add_diagnostic(diagnostics, "invalid-planning-file", str(file.relative_to(root)), "Expected a regular local file.")
@@ -178,9 +215,23 @@ def check_planning(root: Path) -> PlanningReport:
             if child.is_symlink() or not child.is_dir() or task_folder(folder) is None or folder in indexed:
                 continue
             add_diagnostic(diagnostics, "unindexed-task", f"tasks/{folder}", "Task directory has no index entry.")
-    if report["roadmap_present"]:
-        check_roadmap(roadmap, tasks, indexed, diagnostics)
+    items = check_roadmap(roadmap, tasks, indexed, diagnostics) if report["roadmap_present"] else []
+    return report, items
+
+
+def check_planning(root: Path) -> PlanningReport:
+    report, _ = inspect_planning(root)
     return report
+
+
+def show_roadmap(root: Path) -> RoadmapReport:
+    report, items = inspect_planning(root)
+    return {
+        "roadmap_present": report["roadmap_present"],
+        "diagnostics": report["diagnostics"],
+        "items": items,
+        "ready": [item["id"] for item in items if item["ready"]],
+    }
 
 
 def index_table_bounds(lines: list[str]) -> tuple[int, int, int]:

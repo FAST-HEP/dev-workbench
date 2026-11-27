@@ -91,12 +91,15 @@ Start a local note with `pixi run dev-workbench task new "Describe the work"`.
 Use `issue draft <task-id>` to prepare a draft for review and
 `task link <task-id> <issue-url>` after filing it.
 Run `pixi run dev-workbench planning check` to validate the local index and
-optional roadmap. Add `--json` for a machine-readable report. See the
+optional roadmap, or `pixi run dev-workbench roadmap show` to see ready
+work in dependency order. Add `--json` for a machine-readable report. See the
 [local planning guide](docs/planning.md) for supported file formats.
 
 ## Development
 
 The package requires Python 3.13 or newer. The development and CI environment uses Python 3.13 to test the minimum supported version.
+
+In this repository, `pixi run roadmap` shows the local roadmap. Add `--json` for structured output.
 
 Run `pixi run --locked lint`, `pixi run --locked typecheck`, and `pixi run --locked test`. GitHub Actions runs the same checks on pull requests and pushes to `main`. See the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-design.md) for pilot scope and verification criteria.
 

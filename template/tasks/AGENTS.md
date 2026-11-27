@@ -70,3 +70,18 @@ not require a roadmap from workspaces that only use an index.
 JSON reports contain `index_present`, `roadmap_present`, and a `diagnostics`
 array with `code`, `path`, and `message` fields. Exit status is 0 for a
 valid plan and 1 for validation errors.
+
+## View the roadmap
+
+Run `dev-workbench roadmap show` to see ready work and the order implied by
+the dependency graph. Open and in-progress nodes are ready once all their
+hard dependencies are marked `done`. Soft dependencies affect order.
+Nodes without a status default to `open`.
+
+Use `--json` for `roadmap_present`, `diagnostics`, dependency-ordered
+`items`, and `ready` (a list of node IDs). Each item contains its ID, title,
+status, hard and soft dependencies, unfinished hard dependencies
+(`blocked_by`), and a `ready` flag. With validation errors the command returns
+the planning diagnostics and exits with status 1. An absent optional roadmap
+returns an empty result and exits successfully. The command reads local
+files and does not regenerate `ROADMAP.md`.

@@ -12,20 +12,16 @@ import tomlkit
 import typer
 from tomlkit.items import Table
 
+from .imports import ask, review_import
 from .issues import draft_issue, link_task
 from .planning import check_planning, create_task, show_roadmap
 from .providers import discover
 from .workspace import (
     checkout,
-    checkout_path,
     existing_repositories,
     find_manifest,
-    identity,
-    overlaps,
-    save_manifest,
     status,
     validate_inventory,
-    validate_url,
 )
 
 app = typer.Typer(add_completion=False, help=__doc__, pretty_exceptions_show_locals=False)
@@ -39,6 +35,7 @@ app.add_typer(planning_app, name="planning")
 app.add_typer(roadmap_app, name="roadmap")
 
 JsonOutput = Annotated[bool, typer.Option("--json", help="Write a machine-readable result.")]
+Preview = Annotated[bool, typer.Option("--preview", help="Show candidates without updating the inventory.")]
 
 
 class Auth(StrEnum):
@@ -46,7 +43,7 @@ class Auth(StrEnum):
     PROMPT = "prompt"
 
 
-def review(path, document, original, source_name, bulk, credentials):
+def review(path, document, original, source_name, bulk, credentials, *, preview, json_output):
     sources = [source for source in document.get("sources", [])
                if source.get("name", source["namespace"]) == source_name]
     if len(sources) != 1:
@@ -59,71 +56,9 @@ def review(path, document, original, source_name, bulk, credentials):
     except Exception as error:
         raise ValueError(f"Discovery failed ({type(error).__name__}). No repositories were imported.") from None
     location = source.get("host", f"{source['provider']}.com")
-    return review_candidates(path, document, original, discovered, source_name=source_name,
-                             bulk_location=f"{location}/{source['namespace']}" if bulk else None)
-
-
-def review_candidates(path, document, original, discovered, *, source_name=None, bulk_location=None):
-    repositories = document.setdefault("repositories", tomlkit.aot())
-    known = {identity(repo["url"]): repo for repo in repositories}
-    by_path = {checkout_path(path.parent, repo["path"]).resolve(): repo for repo in repositories}
-    paths = validate_inventory(path.parent, repositories)
-    seen = {identity(url) for _, url in discovered}
-    additions = []
-    for name, url in sorted(discovered):
-        validate_url(url)
-        if source_name is not None and identity(url) in known:
-            continue
-        destination = checkout_path(path.parent, name)
-        target = destination.resolve()
-        existing = by_path.get(target)
-        if existing is not None and identity(existing["url"]) == identity(url):
-            continue
-        if overlaps(target, paths):
-            print(f"Conflict: {name} ({url})")
-            continue
-        candidate = {"path": name, "url": url}
-        if source_name is not None:
-            candidate["source"] = source_name
-        state = status(path.parent, candidate)["state"]
-        empty_submodule = (source_name is None and state == "occupied"
-                           and destination.is_dir() and not any(destination.iterdir()))
-        if state not in {"missing", "present"} and not empty_submodule:
-            print(f"Conflict: {name} ({url})")
-            continue
-        additions.append(candidate)
-        paths.add(target)
-        known[identity(url)] = candidate
-    if source_name is not None:
-        for repo in repositories:
-            if repo.get("source") == source_name and identity(repo["url"]) not in seen:
-                print(f"Missing from discovery: {repo['path']}")
-    for candidate in additions:
-        print(f"Add: {candidate['path']} ({candidate['url']})")
-    if not additions:
-        return 0
-    if not sys.stdin.isatty():
-        raise ValueError("Import confirmation requires a terminal.")
-    accepted = []
-    if bulk_location is not None:
-        if input(f"Add all {len(additions)} repositories from {bulk_location} "
-                 f"to {path.name}? Checkouts happen separately. [y/N] ").strip().lower() == "y":
-            accepted = additions
-    else:
-        for candidate in additions:
-            while True:
-                answer = input(f"Import {candidate['path']}? [y/N/s] ").strip().lower() or "n"
-                if answer in {"y", "n", "s"}:
-                    break
-            if answer == "s":
-                break
-            if answer == "y":
-                accepted.append(candidate)
-    if accepted:
-        for candidate in accepted:
-            repositories.append(candidate)
-        save_manifest(path, document, original)
-    return 0
+    review_import(path, document, original, discovered, source_name=source_name,
+                  bulk_location=f"{location}/{source['namespace']}" if bulk else None,
+                  preview=preview, json_output=json_output)
 
 
 def load_workspace():
@@ -178,23 +113,32 @@ def discover_command(
     bulk: Annotated[bool, typer.Option("--all")] = False,
     token_file: Annotated[Path | None, typer.Option("--token-file")] = None,
     auth: Annotated[Auth | None, typer.Option("--auth")] = None,
+    preview: Preview = False,
+    json_output: JsonOutput = False,
 ):
     """Discover and review repositories from a configured source."""
     if token_file is not None and auth is not None:
-        typer.echo("Error: --token-file and --auth are mutually exclusive.", err=True)
+        message = "--token-file and --auth are mutually exclusive."
+        if json_output:
+            print(json.dumps({"error": message}))
+        else:
+            typer.echo(f"Error: {message}", err=True)
         raise typer.Exit(2)
-    credentials = SimpleNamespace(token_file=token_file, auth=auth)
-    with command_errors():
+    credentials = SimpleNamespace(token_file=token_file, auth=auth,
+                                  prompt=lambda message: ask(message, json_output),
+                                  output=sys.stderr if json_output else sys.stdout)
+    with command_errors(json_errors=json_output):
         path, document, original = load_workspace()
-        review(path, document, original, source, bulk, credentials)
+        review(path, document, original, source, bulk, credentials, preview=preview, json_output=json_output)
 
 
 @app.command("import-existing")
-def import_existing_command():
+def import_existing_command(preview: Preview = False, json_output: JsonOutput = False):
     """Review local checkouts and declared submodules."""
-    with command_errors():
+    with command_errors(json_errors=json_output):
         path, document, original = load_workspace()
-        review_candidates(path, document, original, existing_repositories(path.parent))
+        review_import(path, document, original, existing_repositories(path.parent),
+                      preview=preview, json_output=json_output)
 
 
 @planning_app.command("check")

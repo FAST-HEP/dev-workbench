@@ -81,6 +81,26 @@ an `origin` remote. Review candidates with `y` to accept, Enter to skip, or
 manifest and leaves the checkouts in place. Use Git's submodule commands when
 you want to initialize declared paths as submodules.
 
+### Preview and report imports
+
+Add `--preview` to either import command to list proposed changes without
+editing the manifest. Remote discovery still requires an explicit credential
+choice. Use `--json` for structured output in preview or interactive mode:
+
+```sh
+pixi run dev-workbench import-existing --preview --json
+pixi run dev-workbench discover lab --preview --json --token-file /path/to/token
+```
+
+The report includes `mode`, `candidates`, matching `existing` entries,
+`conflicts` with reasons, and entries `missing` from remote discovery.
+Interactive results also list `accepted`, `skipped`, and `unreviewed`
+candidates and indicate whether review `stopped` early. Prompts and
+progress use stderr in JSON mode. Interactive import still requires a
+terminal. It saves the reviewed choices in a private temporary file,
+applies them in one manifest update, and removes the temporary file
+when the run ends.
+
 ## Local planning
 
 Keep task notes and planning files local under `tasks/` and use issues to

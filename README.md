@@ -50,6 +50,21 @@ pixi run dev-workbench status
 
 Discovery prompts you to accept (`y`), skip (`n` or Enter), or stop and save earlier choices (`s`) at each candidate. Use `--all` for a single confirmation. Discovery updates the inventory. Checkout is a separate step that clones missing repositories using your normal Git credentials. With `--token-file`, discovery works without `gh` or `glab`.
 
+### Inspect external repositories
+
+For reviews and research that need to read code across files, reuse a managed
+checkout or clone the repository into the workspace's external directory.
+Set the location in `.dev-workbench.toml` if it differs from the default:
+
+```toml
+[workspace]
+external_dir = "external"
+```
+
+The directory is relative to the workspace root. This setting guides local
+inspection. External clones are added to the managed inventory only through
+explicit import or registration.
+
 ### Import local checkouts
 
 After creating the manifest, run:

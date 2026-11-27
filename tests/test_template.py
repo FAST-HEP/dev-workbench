@@ -18,6 +18,9 @@ def test_default_guidance_and_pinned_package():
     guidance = env.get_template("AGENTS.md.jinja").render(**answers)
     assert "Conventional Commits" in guidance
     assert "`AI` label" in guidance
+    assert "`[workspace].external_dir`" in guidance
+    manifest = tomllib.loads((ROOT / "template/.dev-workbench.toml").read_text())
+    assert manifest["workspace"]["external_dir"] == "external"
     pixi = tomllib.loads(env.get_template("pixi.toml.jinja").render(**answers))
     assert pixi["pypi-dependencies"]["fasthep-dev-workbench"]["rev"] == "2026.11.0"
 

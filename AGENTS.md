@@ -7,6 +7,7 @@ Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-des
 - Resolve the workspace from the nearest enclosing `.dev-workbench.toml`. Use its accepted inventory to scope operations. Preserve dirty checkouts and untracked files.
 - For reviews or research that inspect code across files on a forge, reuse the registered local checkout. If none is available, clone into `[workspace].external_dir` from `.dev-workbench.toml` (default `external/`, relative to the workspace root). Inspect the relevant ref locally and preserve existing branches and uncommitted changes.
 - Keep status and discovery previews read-only. Import writes the manifest. Checkout clones missing repositories and reports existing matches or conflicts.
+- For commands that ask for decisions before applying changes, record those decisions in a private temporary file and apply from that file. Delete it after successful application or cancellation. Keep credentials out of the file and require fresh review before retrying a failed or interrupted action.
 - Exercise Git operations against temporary repositories in tests. If destructive commands are added later, provide a dry run and require interactive confirmation before execution.
 - Require explicit credential selection for authenticated discovery. Keep tokens out of command arguments, logs, manifests, and commits. Use the credential options in the deployment design.
 

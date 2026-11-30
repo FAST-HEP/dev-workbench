@@ -10,7 +10,9 @@ Once a release tag is available, generate a workspace with Copier.
 copier copy --vcs-ref <release-tag> https://github.com/FAST-HEP/dev-workbench.git <workspace-dir>
 ```
 
-When prompted, use `https://github.com/FAST-HEP/dev-workbench.git` as the package repository and the release tag as the package revision. Copier creates a Pixi manifest, an empty repository inventory, and starter `AGENTS.md` guidance. You can override the Conventional Commits and `AI` review label defaults during setup.
+When prompted, use `https://github.com/FAST-HEP/dev-workbench.git` as the package repository. Leave the package revision blank to pin the exact template commit, or enter an explicit tag or commit. Copier creates a Pixi manifest, an empty repository inventory, and starter `AGENTS.md` guidance. You can override the Conventional Commits and `AI` review label defaults during setup.
+
+If a workspace has a saved package revision, use `copier update --data package_ref=` to switch it to the template commit on update.
 
 ## Adopt an existing workspace
 

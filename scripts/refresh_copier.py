@@ -6,12 +6,48 @@ from tempfile import TemporaryDirectory
 
 import tomlkit
 from copier import run_copy
-from tomlkit.items import Table
+from tomlkit.items import InlineTable, Table
+from tomlkit.toml_document import TOMLDocument
 
 from dev_workbench.workspace import save_manifest
 
 GENERATED = Path("build/copier-local")
 MANIFEST = ".dev-workbench.toml"
+
+
+def merge_pixi_section(starter: TOMLDocument | Table | InlineTable, local: TOMLDocument | Table | InlineTable) -> None:
+    for table in ("tasks", "dependencies", "pypi-dependencies"):
+        entries = starter.get(table, {})
+        if not entries:
+            continue
+        destination = local.setdefault(table, tomlkit.table())
+        for name, value in entries.items():
+            if name in destination:
+                if table == "tasks" and destination[name] != value:
+                    destination[name] = value
+                continue
+            if table == "pypi-dependencies" and name == "fasthep-dev-workbench":
+                value = tomlkit.inline_table()
+                value.update({"path": ".", "editable": True})
+            destination[name] = value
+
+
+def refresh_pixi(starter_path: Path, local_path: Path) -> None:
+    if local_path.is_symlink():
+        raise ValueError("Expected pixi.toml to be a regular local file.")
+    if not local_path.exists():
+        return
+
+    starter = tomlkit.parse(starter_path.read_text(encoding="utf-8"))
+    original = local_path.read_text(encoding="utf-8")
+    local = tomlkit.parse(original)
+    merge_pixi_section(starter, local)
+    for name, feature in starter.get("feature", {}).items():
+        local_feature = local.setdefault("feature", tomlkit.table()).setdefault(name, tomlkit.table())
+        merge_pixi_section(feature, local_feature)
+
+    if tomlkit.dumps(local) != original:
+        save_manifest(local_path, local, original, changed_message="pixi.toml changed during refresh. Run copier-refresh again.")
 
 
 def refresh(source: Path, workspace: Path) -> Path:
@@ -30,6 +66,8 @@ def refresh(source: Path, workspace: Path) -> Path:
             data={
                 "workspace_name": "dev-workbench",
                 "package_repository": "https://github.com/FAST-HEP/dev-workbench.git",
+                # The local Pixi manifest uses the editable package dependency.
+                "package_ref": "HEAD",
             },
             defaults=True,
             quiet=True,
@@ -77,10 +115,11 @@ def refresh(source: Path, workspace: Path) -> Path:
                 output.write((rendered / "tasks/INDEX.md").read_bytes())
         except FileExistsError:
             pass
+        refresh_pixi(rendered / "pixi.toml", workspace / "pixi.toml")
     return generated
 
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     seed = refresh(root, root)
-    print(f"Refreshed {seed.as_posix()} from the current Copier template.")
+    print(f"Refreshed {seed.as_posix()} and shared Pixi entries from the current Copier template.")

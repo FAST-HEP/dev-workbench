@@ -25,3 +25,7 @@ jobs:
         run: pixi run --locked typecheck
       - name: pytest
         run: pixi run --locked test
+      - name: Copier parity and pinned consumer
+        run: pixi run --locked copier-check
+        env:
+          DEV_WORKBENCH_TEST_PINNED: '1'

@@ -71,7 +71,8 @@ def refresh(source: Path, workspace: Path) -> Path:
             quiet=True,
         )
         starter = (rendered / CONFIG).read_text(encoding="utf-8")
-        seed_path = Path(tomlkit.parse(starter)["task"]["seed_template"])
+        defaults = tomlkit.parse(starter)
+        seed_path = Path(defaults["task"]["seed_template"])
         if seed_path.is_absolute() or ".." in seed_path.parts:
             raise ValueError("The Copier seed template path must be relative to the rendered workspace.")
         seed = workspace / seed_path
@@ -83,6 +84,12 @@ def refresh(source: Path, workspace: Path) -> Path:
             raise ValueError(f"Expected {manifest.relative_to(workspace)} to be a regular local file.")
         original = manifest.read_text(encoding="utf-8") if manifest.exists() else None
         document = tomlkit.parse(original if original is not None else starter)
+        for section, keys in (("workspace", ("worktree_dir",)), ("policy", ("preset", "worktree_mode"))):
+            settings = document.setdefault(section, tomlkit.table())
+            if not isinstance(settings, Table | InlineTable):
+                raise ValueError(f"Expected a [{section}] table in {manifest.relative_to(workspace)}.")
+            for key in keys:
+                settings.setdefault(key, defaults[section][key])
         task = document.setdefault("task", tomlkit.table())
         if not isinstance(task, Table):
             raise ValueError(f"Expected a [task] table in {manifest.relative_to(workspace)}.")

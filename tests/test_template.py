@@ -8,6 +8,7 @@ from shutil import copy2, copytree, ignore_patterns
 import pytest
 from copier import run_copy
 
+from dev_workbench.policy import resolve_policy
 from scripts.refresh_copier import refresh
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,9 @@ def test_default_guidance_and_pinned_package(rendered_workspace, template_reposi
     source, revision = template_repository
     manifest = tomllib.loads((rendered_workspace / ".dev/config.toml").read_text())
     assert manifest["workspace"]["external_dir"] == "external"
+    assert resolve_policy(manifest) == resolve_policy({})
+    assert manifest["policy"] == {"preset": "local-development", "worktree_mode": "skip-for-small"}
+    assert manifest["workspace"]["worktree_dir"] == ".dev/worktrees"
     assert manifest["task"]["seed_template"] == ".dev/templates/task-seed.md.jinja"
     assert (rendered_workspace / manifest["task"]["seed_template"]).is_file()
     pixi = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
@@ -123,6 +127,20 @@ def test_starter_runs_with_pinned_package(rendered_workspace):
         "https://github.com/example/project/issues/1", "--json",
     ))
     assert link["changed"]
+    policy = json.loads(run("--locked", "dev", "policy", "show", "--change-size", "large", "--json"))
+    assert policy["worktree_required"] and policy["push"] == "human-review"
+    subprocess.run(["git", "init", "-q"], cwd=rendered_workspace, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Copier Test", "-c", "user.email=copier@example.org",
+         "commit", "--allow-empty", "-qm", "Starter", "--no-gpg-sign"],
+        cwd=rendered_workspace, check=True,
+    )
+    arguments = ("--locked", "dev", "worktree", "add", "--repo", ".", "feat/consumer", "--json")
+    plan = json.loads(run(*arguments, "--preview"))
+    assert plan["state"] == "ready" and not (rendered_workspace / plan["path"]).exists()
+    assert json.loads(run(*arguments))["state"] == "created"
+    entries = json.loads(run("--locked", "dev", "worktree", "list", "--json"))
+    assert entries[0]["path"] == plan["path"] and entries[0]["state"] == "active"
 
 
 def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
@@ -136,6 +154,8 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     manifest.parent.mkdir(exist_ok=True)
     manifest.write_text(
         '[task]\nseed_template = "build/copier-local/previous-task-seed.md.jinja"\n'
+        '[workspace]\nworktree_dir = "isolated"\n'
+        '[policy]\npreset = "read-only"\n[policy.actions]\n"task.new" = true\n'
         '[[repositories]]\npath = "flow"\nurl = "git@example.org:flow.git"\n'
     )
     local_pixi = workspace / "pixi.toml"
@@ -151,6 +171,8 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     seed = workspace / config["task"]["seed_template"]
     assert seed == workspace / ".dev/templates/task-seed.md.jinja"
     assert config["repositories"][0]["path"] == "flow"
+    assert config["workspace"]["worktree_dir"] == "isolated"
+    assert config["policy"] == {"preset": "read-only", "worktree_mode": "skip-for-small", "actions": {"task.new": True}}
     assert seed.read_text() == (ROOT / "src/dev_workbench/templates/task-seed.md.jinja").read_text()
     pixi = tomllib.loads(local_pixi.read_text())
     assert pixi["workspace"]["name"] == "local"

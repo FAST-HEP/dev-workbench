@@ -126,6 +126,13 @@ optional roadmap, or `pixi run dev-workbench roadmap show` to see ready
 work in dependency order. Add `--json` for a machine-readable report. See the
 [local planning guide](docs/planning.md) for supported file formats.
 
+## Workspace policy and worktrees
+
+Run `pixi run dev policy show --change-size large` to see effective permissions
+and whether the change needs a worktree. Use `dev worktree add --preview` to
+inspect a creation plan before applying it. See the [policy and worktree guide](docs/workspace-policy.md)
+for configuration and command examples.
+
 ## Development
 
 The package requires Python 3.13 or newer. The development and CI environment uses Python 3.13 to test the minimum supported version.

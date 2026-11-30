@@ -1,6 +1,7 @@
 # {{ workspace_name }} workspace guidance
 
-- Resolve the workspace from the nearest enclosing root with `.dev/config.toml`. Use its accepted inventory to scope operations. Preserve dirty checkouts and untracked files.
+- Resolve the workspace from the nearest enclosing root with `.dev/config.toml`, or from the owning workspace in a registered Workbench worktree. Use its accepted inventory to scope operations. Preserve dirty checkouts and untracked files.
+- Use `dev policy show` to review workspace permissions and worktree requirements before editing. Hand off commits and verification results for a human to review and push.
 - For reviews or research that inspect code across files on a forge, reuse the registered local checkout. If none is available, clone into `[workspace].external_dir` from the workspace config (default `external/`, relative to the workspace root). Inspect the relevant ref locally and preserve existing branches and uncommitted changes.
 - Read `.dev/tasks/AGENTS.md` before creating or updating local planning notes.
 {% if commit_convention %}- Follow {{ commit_convention }} for commits.

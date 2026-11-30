@@ -110,6 +110,7 @@ def test_starter_runs_with_pinned_package(rendered_workspace):
 
     assert json.loads(run("status", "--json")) == []
     assert json.loads(run("--locked", "checkout", "--json")) == []
+    assert json.loads(run("--locked", "dev", "status", "--json")) == []
     run("--locked", "discover", "--help")
     assert json.loads(run("--locked", "dev-workbench", "planning", "check", "--json"))["diagnostics"] == []
     assert json.loads(run("--locked", "dev-workbench", "roadmap", "show", "--json"))["ready"] == []

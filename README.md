@@ -1,6 +1,6 @@
 # Dev Workbench
 
-Bootstrap and manage multi-repository development workspaces with Pixi. Dev Workbench records the repositories you choose in `.dev-workbench.toml`, discovers projects on GitHub and GitLab, and reports the state of local checkouts.
+Bootstrap and manage multi-repository development workspaces with Pixi. Dev Workbench records the repositories you choose in `.dev-workbench.toml`, discovers projects on GitHub and GitLab, and reports the state of local checkouts. Run the CLI as `dev-workbench` or use the shorter `dev` alias, for example `pixi run dev status`.
 
 ## Start a workspace
 

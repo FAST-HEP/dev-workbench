@@ -33,6 +33,19 @@ Choose a different title if that path is already in use. If the seed was
 written but the index could not be saved, follow the recovery message and
 check the index with `dev-workbench planning check`.
 
+## List tasks
+
+Run `dev task list` for a table of task titles, status, and tracking references
+in index order. The command reads `.dev/tasks/INDEX.md` and works in a read-only
+workspace. It includes entries in `.finished/` and entries with plain-text
+descriptions.
+
+Use `--json` for an array of entries with `id`, `title`, `note`, `status`, and
+`tracked_in`. The ID and workspace-relative note path are `null` when absent.
+`tracked_in` contains an issue URL or a reference such as `repo#42` when
+available. A missing or empty index returns `[]` and exits 0. If the index
+cannot be read or parsed, the command exits 1 with an `error` object.
+
 ## Draft and link a tracking issue
 
 Run `dev-workbench issue draft <task-id>` to review the title and Markdown body

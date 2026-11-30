@@ -5,14 +5,16 @@ import re
 import stat
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from .planning import (
+    INDEX_PIPE,
     TASKS,
     index_reference,
     index_table_bounds,
+    issue_url,
     local_target,
     task_folder,
+    task_index,
     task_write_lock,
 )
 
@@ -27,7 +29,7 @@ def indexed_task(tasks: Path, task_id: str, lines: list[str]) -> tuple[Path, int
     _, start, end = index_table_bounds(lines)
     matches = []
     for number in range(start, end):
-        cells = re.split(r"(?<!\\)\|", lines[number], maxsplit=3)
+        cells = INDEX_PIPE.split(lines[number], maxsplit=3)
         if len(cells) < 4:
             continue
         reference = index_reference(cells[1])
@@ -54,14 +56,6 @@ def indexed_task(tasks: Path, task_id: str, lines: list[str]) -> tuple[Path, int
     return target, number, cells
 
 
-def task_index(root: Path) -> Path:
-    tasks = root / TASKS
-    index = tasks / "INDEX.md"
-    if tasks.is_symlink() or not tasks.resolve().is_relative_to(root) or index.is_symlink() or not index.is_file():
-        raise ValueError(f"Expected a regular local {TASKS}/INDEX.md.")
-    return index
-
-
 def draft_issue(root: Path, task_id: str) -> dict[str, str]:
     index = task_index(root)
     note, _, _ = indexed_task(index.parent, task_id, index.read_text(encoding="utf-8").splitlines())
@@ -73,19 +67,6 @@ def draft_issue(root: Path, task_id: str) -> dict[str, str]:
         raise ValueError("Start the task note with a Markdown level-one heading for the issue title.")
     return {"id": task_id, "note": note.relative_to(root).as_posix(),
             "title": title[1].strip(), "body": seed[title.end():].strip("\r\n")}
-
-
-def issue_url(url: str) -> str:
-    try:
-        parsed = urlsplit(url)
-        valid = (parsed.scheme in {"https", "http"} and parsed.hostname and parsed.path.strip("/")
-                 and parsed.username is None and not parsed.query and not parsed.fragment)
-        _ = parsed.port
-    except ValueError:
-        valid = False
-    if not valid or any(not char.isprintable() or char.isspace() or char in "<>|\\" for char in url):
-        raise ValueError("Provide an HTTP(S) issue URL without credentials, query parameters, or a fragment.")
-    return url
 
 
 def replace_local_text(path: Path, original: str, updated: str) -> None:

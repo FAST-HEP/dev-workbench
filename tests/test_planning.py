@@ -12,6 +12,56 @@ def workspace_config(tmp_path):
     config.touch()
 
 
+def test_task_list_reads_index_in_order_under_read_only_policy(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".dev/config.toml").write_text('[policy]\npreset = "read-only"\n')
+    index = tmp_path / ".dev/tasks/INDEX.md"
+    index.parent.mkdir()
+    original = (
+        "| Notes | Tracked in | Status |\n| --- | --- | --- |\n"
+        "| [Research \\| review](2026-11-25-research/plan.md#details) | <https://example.org/issues/1> | In progress |\n"
+        "| `.finished/2026-11-25-closed` | project#42 | Done |\n"
+        "| Follow up | [Issue](https://token@example.org/issues/2) | Open |\n"
+        "\n| Repository | Status |\n| --- | --- |\n| example | unrelated |\n"
+    )
+    index.write_text(original)
+    monkeypatch.chdir(index.parent)
+
+    assert main(["task", "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"id": "2026-11-25-research", "title": "Research | review", "note": ".dev/tasks/2026-11-25-research/plan.md",
+         "status": "In progress", "tracked_in": "https://example.org/issues/1"},
+        {"id": "2026-11-25-closed", "title": ".finished/2026-11-25-closed", "note": ".dev/tasks/.finished/2026-11-25-closed",
+         "status": "Done", "tracked_in": "project#42"},
+        {"id": None, "title": "Follow up", "note": None, "status": "Open", "tracked_in": None},
+    ]
+    monkeypatch.setenv("COLUMNS", "90")
+    assert main(["task", "list"]) == 0
+    output = capsys.readouterr().out
+    assert output.splitlines()[0].split() == ["Task", "Status", "Tracked", "in"]
+    assert "Research | review" in output and "ID: 2026-11-25-research" in output
+    between_tasks = output.split("ID: 2026-11-25-research", 1)[1].split(".finished/2026-11-25-closed", 1)[0]
+    assert any(set(line.strip()) == {"─"} for line in between_tasks.splitlines())
+    assert "In progress" in output and "https://example.org/issues/1" in output
+    assert "Follow up" in output and "Open" in output and "token@example.org" not in output
+    assert index.read_text() == original
+
+
+def test_task_list_handles_missing_and_invalid_index(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+    assert main(["task", "list"]) == 0
+    assert "No tasks" in capsys.readouterr().out
+    index = tmp_path / ".dev/tasks/INDEX.md"
+    assert not index.parent.exists()
+    index.parent.mkdir()
+    index.write_text("# Broken index\n")
+    assert main(["task", "list", "--json"]) == 1
+    assert ".dev/tasks/INDEX.md" in json.loads(capsys.readouterr().out)["error"]
+    assert main(["task", "list"]) == 1
+    assert ".dev/tasks/INDEX.md" in capsys.readouterr().err
+
+
 def test_planning_check_supports_both_index_forms(tmp_path, monkeypatch, capsys):
     tasks = tmp_path / ".dev/tasks"
     first = tasks / "2026-11-25-first"

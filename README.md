@@ -119,6 +119,8 @@ share work. Copier seeds a trackable `.dev/tasks/AGENTS.md` and an ignored index
 for new workspaces. Existing workspaces can use their current planning files.
 
 Start a local note with `pixi run dev-workbench task new "Describe the work"`.
+Run `pixi run dev task list` to see the local task index, or add `--json` for
+the task IDs, note paths, statuses, and issue links.
 Use `issue draft <task-id>` to prepare a draft for review and
 `task link <task-id> <issue-url>` after filing it.
 Run `pixi run dev-workbench planning check` to validate the local index and

@@ -120,6 +120,8 @@ def test_starter_runs_with_pinned_package(rendered_workspace):
     assert json.loads(run("--locked", "dev-workbench", "planning", "check", "--json"))["diagnostics"] == []
     assert json.loads(run("--locked", "dev-workbench", "roadmap", "show", "--json"))["ready"] == []
     task = json.loads(run("--locked", "dev-workbench", "task", "new", "Smoke test", "--json"))
+    tasks = json.loads(run("--locked", "dev", "task", "list", "--json"))
+    assert tasks[0]["id"] == task["id"] and tasks[0]["note"] == task["note"]
     draft = json.loads(run("--locked", "dev-workbench", "issue", "draft", task["id"], "--json"))
     assert draft["title"] == "Smoke test"
     link = json.loads(run(

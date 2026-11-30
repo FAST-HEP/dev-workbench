@@ -10,11 +10,15 @@ from typing import Annotated
 
 import tomlkit
 import typer
+from rich import box
+from rich.console import Console
+from rich.table import Table as RichTable
+from rich.text import Text
 from tomlkit.items import Table
 
 from .imports import ask, review_import
 from .issues import draft_issue, link_task
-from .planning import check_planning, create_task, show_roadmap
+from .planning import check_planning, create_task, list_tasks, show_roadmap
 from .policy import ChangeSize, resolve_policy
 from .providers import discover
 from .workspace import (
@@ -200,6 +204,34 @@ def roadmap_show(json_output: JsonOutput = False):
                 print(f"{label} [{state}]")
         if report["diagnostics"]:
             raise typer.Exit(1)
+
+
+@task_app.command("list")
+def task_list(json_output: JsonOutput = False):
+    """List tasks from the workspace's local index."""
+    with command_errors(json_errors=json_output):
+        root, _ = resolve_workspace(Path.cwd())
+        tasks = list_tasks(root)
+        if json_output:
+            print(json.dumps(tasks, indent=2))
+        elif not tasks:
+            print("No tasks in the local index.")
+        else:
+            table = RichTable(box=box.HORIZONTALS, show_edge=False, show_lines=True, border_style="dim")
+            table.add_column("Task", overflow="fold", max_width=60)
+            table.add_column("Status", style="cyan", max_width=24)
+            show_tracking = any(task["tracked_in"] for task in tasks)
+            if show_tracking:
+                table.add_column("Tracked in", overflow="fold", max_width=32)
+            for task in tasks:
+                title = Text(task["title"])
+                if task["id"] and task["id"] != task["title"]:
+                    title.append(f"\nID: {task['id']}", style="dim")
+                cells = [title, Text(task["status"] or "—")]
+                if show_tracking:
+                    cells.append(Text(task["tracked_in"] or ""))
+                table.add_row(*cells)
+            Console().print(table)
 
 
 @task_app.command("new")

@@ -11,7 +11,7 @@ from graphlib import CycleError, TopologicalSorter
 from importlib.resources import files
 from pathlib import Path
 from typing import TypedDict
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from jinja2 import StrictUndefined, TemplateError
 from jinja2.sandbox import SandboxedEnvironment
@@ -20,6 +20,8 @@ from yaml import YAMLError, safe_load  # type: ignore[import-untyped]
 TASKS = Path(".dev/tasks")
 TASK_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 INDEX_HEADER = ("Notes", "Tracked in", "Status")
+INDEX_LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
+INDEX_PIPE = re.compile(r"(?<!\\)\|")
 EMPTY_INDEX = "# Local tasks\n\n| Notes | Tracked in | Status |\n| --- | --- | --- |\n"
 ISSUE_REFERENCE = re.compile(r"[^\s#]+#\d+(?:\s.*)?$")
 
@@ -53,6 +55,14 @@ class RoadmapReport(TypedDict):
     ready: list[str]
 
 
+class TaskListItem(TypedDict):
+    id: str | None
+    title: str
+    note: str | None
+    status: str
+    tracked_in: str | None
+
+
 def add_diagnostic(diagnostics: list[Diagnostic], code: str, path: str, message: str) -> None:
     diagnostics.append({"code": code, "path": path, "message": message})
 
@@ -78,8 +88,8 @@ def index_reference(notes: str) -> str | None:
     code = re.fullmatch(r"`([^`]+)`", notes.strip())
     if code:
         return code[1]
-    link = re.fullmatch(r"\[[^\]]*\]\(([^)]*)\)", notes.strip())
-    return unquote(link[1].split("#", 1)[0]) if link else None
+    link = INDEX_LINK.fullmatch(notes.strip())
+    return unquote(link[2].split("#", 1)[0]) if link else None
 
 
 def index_paths(index: Path, tasks: Path, diagnostics: list[Diagnostic]) -> set[Path]:
@@ -91,7 +101,7 @@ def index_paths(index: Path, tasks: Path, diagnostics: list[Diagnostic]) -> set[
         if not line.startswith("|"):
             in_table = False
             continue
-        cells = line.split("|")
+        cells = INDEX_PIPE.split(line)
         if tuple(cell.strip() for cell in cells[1:4]) == INDEX_HEADER:
             found_table = in_table = True
             continue
@@ -252,6 +262,71 @@ def index_table_bounds(lines: list[str]) -> tuple[int, int, int]:
     while end < len(lines) and lines[end].lstrip().startswith("|"):
         end += 1
     return header, header + 2, end
+
+
+def task_index(root: Path, *, allow_missing: bool = False) -> Path:
+    tasks = root / TASKS
+    index = tasks / "INDEX.md"
+    if (tasks.is_symlink() or not tasks.resolve().is_relative_to(root) or index.is_symlink()
+            or (tasks.exists() and not tasks.is_dir())
+            or (not index.is_file() and (not allow_missing or index.exists()))):
+        raise ValueError(f"Expected a regular local {TASKS}/INDEX.md.")
+    return index
+
+
+def issue_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+        valid = (parsed.scheme in {"https", "http"} and parsed.hostname and parsed.path.strip("/")
+                 and parsed.username is None and not parsed.query and not parsed.fragment)
+        _ = parsed.port
+    except ValueError:
+        valid = False
+    if not valid or any(not char.isprintable() or char.isspace() or char in "<>|\\" for char in url):
+        raise ValueError("Provide an HTTP(S) issue URL without credentials, query parameters, or a fragment.")
+    return url
+
+
+def tracking_reference(value: str) -> str | None:
+    link = INDEX_LINK.fullmatch(value)
+    target = link[2] if link else value.removeprefix("<").removesuffix(">")
+    if re.fullmatch(r"[\w./-]+#\d+", target):
+        return target
+    try:
+        return issue_url(target)
+    except ValueError:
+        return None
+
+
+def list_tasks(root: Path) -> list[TaskListItem]:
+    index = task_index(root, allow_missing=True)
+    if not index.exists():
+        return []
+    content = index.read_text(encoding="utf-8")
+    if not content.strip():
+        return []
+    lines = content.splitlines()
+    _, start, end = index_table_bounds(lines)
+    items: list[TaskListItem] = []
+    for number in range(start, end):
+        cells = INDEX_PIPE.split(lines[number])
+        if len(cells) < 4:
+            raise ValueError(f"Expected three columns in {TASKS}/INDEX.md:{number + 1}.")
+        notes, tracked, status = (cell.strip().replace(r"\|", "|") for cell in cells[1:4])
+        reference = index_reference(notes)
+        target = local_target(index.parent, reference) if reference is not None else None
+        if reference is not None and target is None:
+            raise ValueError(f"Expected a local notes path in {TASKS}/INDEX.md:{number + 1}.")
+        folder = task_folder(target.relative_to(index.parent)) if target is not None else None
+        label = INDEX_LINK.fullmatch(notes)
+        items.append({
+            "id": folder.name if folder is not None else None,
+            "title": label[1] if label else (reference if reference is not None else notes),
+            "note": target.relative_to(root).as_posix() if target is not None else None,
+            "status": status,
+            "tracked_in": tracking_reference(tracked),
+        })
+    return items
 
 
 def insert_index_row(index: str, row: str) -> str:

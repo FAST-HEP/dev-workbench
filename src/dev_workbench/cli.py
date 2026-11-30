@@ -19,7 +19,7 @@ from .providers import discover
 from .workspace import (
     checkout,
     existing_repositories,
-    find_manifest,
+    find_workspace,
     status,
     validate_inventory,
 )
@@ -43,7 +43,7 @@ class Auth(StrEnum):
     PROMPT = "prompt"
 
 
-def review(path, document, original, source_name, bulk, credentials, *, preview, json_output):
+def review(root, path, document, original, source_name, bulk, credentials, *, preview, json_output):
     sources = [source for source in document.get("sources", [])
                if source.get("name", source["namespace"]) == source_name]
     if len(sources) != 1:
@@ -56,15 +56,15 @@ def review(path, document, original, source_name, bulk, credentials, *, preview,
     except Exception as error:
         raise ValueError(f"Discovery failed ({type(error).__name__}). No repositories were imported.") from None
     location = source.get("host", f"{source['provider']}.com")
-    review_import(path, document, original, discovered, source_name=source_name,
+    review_import(root, path, document, original, discovered, source_name=source_name,
                   bulk_location=f"{location}/{source['namespace']}" if bulk else None,
                   preview=preview, json_output=json_output)
 
 
 def load_workspace():
-    path = find_manifest(Path.cwd())
+    root, path = find_workspace(Path.cwd())
     original = path.read_text(encoding="utf-8")
-    return path, tomlkit.parse(original), original
+    return root, path, tomlkit.parse(original), original
 
 
 @contextmanager
@@ -81,10 +81,10 @@ def command_errors(*, json_errors=False):
 
 def report_inventory(action, json_output):
     with command_errors(json_errors=json_output):
-        path, document, _ = load_workspace()
+        root, _, document, _ = load_workspace()
         repositories = document.get("repositories", [])
-        validate_inventory(path.parent, repositories)
-        reports = [action(path.parent, repository) for repository in repositories]
+        validate_inventory(root, repositories)
+        reports = [action(root, repository) for repository in repositories]
         if json_output:
             print(json.dumps(reports, indent=2))
         else:
@@ -128,16 +128,16 @@ def discover_command(
                                   prompt=lambda message: ask(message, json_output),
                                   output=sys.stderr if json_output else sys.stdout)
     with command_errors(json_errors=json_output):
-        path, document, original = load_workspace()
-        review(path, document, original, source, bulk, credentials, preview=preview, json_output=json_output)
+        root, path, document, original = load_workspace()
+        review(root, path, document, original, source, bulk, credentials, preview=preview, json_output=json_output)
 
 
 @app.command("import-existing")
 def import_existing_command(preview: Preview = False, json_output: JsonOutput = False):
     """Review local checkouts and declared submodules."""
     with command_errors(json_errors=json_output):
-        path, document, original = load_workspace()
-        review_import(path, document, original, existing_repositories(path.parent),
+        root, path, document, original = load_workspace()
+        review_import(root, path, document, original, existing_repositories(root),
                       preview=preview, json_output=json_output)
 
 
@@ -145,8 +145,8 @@ def import_existing_command(preview: Preview = False, json_output: JsonOutput = 
 def planning_check(json_output: JsonOutput = False):
     """Validate the local task index and optional roadmap."""
     with command_errors(json_errors=json_output):
-        path = find_manifest(Path.cwd())
-        report = check_planning(path.parent)
+        root, _ = find_workspace(Path.cwd())
+        report = check_planning(root)
         if json_output:
             print(json.dumps(report, indent=2))
         elif report["diagnostics"]:
@@ -164,7 +164,8 @@ def planning_check(json_output: JsonOutput = False):
 def roadmap_show(json_output: JsonOutput = False):
     """Show dependency order and ready work from the local roadmap."""
     with command_errors(json_errors=json_output):
-        report = show_roadmap(find_manifest(Path.cwd()).parent)
+        root, _ = find_workspace(Path.cwd())
+        report = show_roadmap(root)
         if json_output:
             print(json.dumps(report, indent=2))
         elif report["diagnostics"]:
@@ -196,18 +197,18 @@ def task_new(
 ):
     """Create a local seed and index entry."""
     with command_errors(json_errors=json_output):
-        path, document, _ = load_workspace()
+        root, path, document, _ = load_workspace()
         if repo is not None:
             repositories = document.get("repositories", [])
             if not any(repository["path"] == repo for repository in repositories):
                 raise ValueError(f"Repository path is outside the accepted inventory: {repo}")
         task_config = document.get("task")
         if task_config is not None and not isinstance(task_config, Table):
-            raise ValueError("Expected a [task] table in .dev-workbench.toml.")
+            raise ValueError(f"Expected a [task] table in {path.relative_to(root)}.")
         template_path = task_config.get("seed_template") if task_config is not None else None
         if template_path is not None and not isinstance(template_path, str):
             raise ValueError("task.seed_template must be a workspace-relative path.")
-        result = create_task(path.parent, title, repo, template_path)
+        result = create_task(root, title, repo, template_path)
         if json_output:
             print(json.dumps(result, indent=2))
         else:
@@ -218,7 +219,7 @@ def task_new(
 def issue_draft(task_id: str, json_output: JsonOutput = False):
     """Render a reviewable issue draft from an indexed task note."""
     with command_errors(json_errors=json_output):
-        root = find_manifest(Path.cwd()).parent
+        root, _ = find_workspace(Path.cwd())
         result = draft_issue(root, task_id)
         if json_output:
             print(json.dumps(result, indent=2))
@@ -232,7 +233,7 @@ def issue_draft(task_id: str, json_output: JsonOutput = False):
 def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
     """Record an existing issue in a task note and its index entry."""
     with command_errors(json_errors=json_output):
-        root = find_manifest(Path.cwd()).parent
+        root, _ = find_workspace(Path.cwd())
         result = link_task(root, task_id, issue_url)
         if json_output:
             print(json.dumps(result, indent=2))

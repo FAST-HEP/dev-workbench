@@ -1,29 +1,29 @@
 # Local planning
 
 Track this guidance so collaborators can customize it. Keep task notes, the
-index, roadmap data, and issue mirrors local under `tasks/`. Put shared work
+index, roadmap data, and issue mirrors local under `.dev/tasks/`. Put shared work
 in its owning repository's issue. The
 issue becomes authoritative once a local task has a tracking issue. Keep
 durable designs and documentation in the appropriate repository.
 
 | Path | Purpose |
 | --- | --- |
-| `tasks/AGENTS.md` | Workspace-specific guidance for planning work |
-| `tasks/YYYY-MM-DD-<slug>/` | Local notes and supporting material. Include a repository name in the slug when the workspace uses that convention. |
-| `tasks/INDEX.md` | A Markdown table with `Notes`, `Tracked in`, and `Status` columns |
-| `tasks/roadmap.yaml` | Optional dependency graph for work that needs sequencing |
-| `tasks/ROADMAP.md` | Generated roadmap, when the workspace uses one |
-| `tasks/issues/` | Generated local issue mirror, when configured |
+| `.dev/tasks/AGENTS.md` | Workspace-specific guidance for planning work |
+| `.dev/tasks/YYYY-MM-DD-<slug>/` | Local notes and supporting material. Include a repository name in the slug when the workspace uses that convention. |
+| `.dev/tasks/INDEX.md` | A Markdown table with `Notes`, `Tracked in`, and `Status` columns |
+| `.dev/tasks/roadmap.yaml` | Optional dependency graph for work that needs sequencing |
+| `.dev/tasks/ROADMAP.md` | Generated roadmap, when the workspace uses one |
+| `.dev/tasks/issues/` | Generated local issue mirror, when configured |
 
 When a task has a tracking issue, add its URL to the index and put
 `> Tracked in: <URL>` near the top of the task note. Record the current status
-in the index. Update the index if a task moves, including into `tasks/.finished/`.
+in the index. Update the index if a task moves, including into `.dev/tasks/.finished/`.
 For generated mirrors, use the workspace's sync command.
 
 ## Start a task
 
 Run `dev-workbench task new "Describe the work"` to create a dated seed
-and add it to `tasks/INDEX.md`. Use `--repo <path>` to name the owning
+and add it to `.dev/tasks/INDEX.md`. Use `--repo <path>` to name the owning
 repository by its path in the workspace inventory. Leave the option out
 for workspace-wide work. Use `--json` for a result with `id`, `note`,
 `index`, and `repository` fields, or an `error` field if creation fails.
@@ -61,7 +61,7 @@ that have no index entry. Additional tables are supported alongside the index.
 A roadmap uses a top-level `nodes` mapping keyed by task ID. Each node can
 declare `depends_on` and `soft_depends_on` as lists of node IDs, and `sources`
 as a list of local paths or issue references. Local paths resolve relative to
-`tasks/` first, then the workspace root. Issue URLs and references such as
+`.dev/tasks/` first, then the workspace root. Issue URLs and references such as
 `repo#42` are accepted without contacting the provider. Node metadata such as
 title, status, priority, and issue remains workspace-owned. The check detects unknown
 dependency IDs, cycles, and missing or unindexed local task sources. It does

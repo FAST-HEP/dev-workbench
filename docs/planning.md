@@ -1,33 +1,33 @@
 # Local planning setup
 
-Use the [shared planning guidance](../template/tasks/AGENTS.md) when creating
+Use the [shared planning guidance](../template/.dev/tasks/AGENTS.md) when creating
 task notes, updating the task index or roadmap, or working with issue mirrors.
-Copier installs that same guidance as `tasks/AGENTS.md`.
+Copier installs that same guidance as `.dev/tasks/AGENTS.md`.
 
 ## Bootstrap and adoption
 
-Copier creates a workspace-owned `tasks/AGENTS.md` and an empty local
-`tasks/INDEX.md`. Commit the guidance so collaborators can use and customize
+Copier creates a workspace-owned `.dev/tasks/AGENTS.md` and an empty local
+`.dev/tasks/INDEX.md`. Commit the guidance so collaborators can use and customize
 it. Copier updates preserve both files when they already exist.
 
 Existing workspaces can keep their planning files and use these root
 `.gitignore` rules:
 
 ```gitignore
-/tasks/*
-!/tasks/AGENTS.md
+/.dev/tasks/*
+!/.dev/tasks/AGENTS.md
 ```
 
-Replace any whole-directory ignore rule for `tasks/` so Git can see the
+Replace any whole-directory ignore rule for `.dev/tasks/` so Git can see the
 exception. If the workspace needs planning guidance, copy the
-[starter guidance](../template/tasks/AGENTS.md) to `tasks/AGENTS.md` and
+[starter guidance](../template/.dev/tasks/AGENTS.md) to `.dev/tasks/AGENTS.md` and
 add a pointer to it in the root `AGENTS.md`.
 
 ## Customize task seeds
 
 New Copier workspaces include an editable Jinja template. Existing workspaces
 can use the package's built-in template or set a workspace-relative path in
-`.dev-workbench.toml`:
+`.dev/config.toml`:
 
 ```toml
 [task]
@@ -41,7 +41,7 @@ the workspace template.
 
 ## Dev Workbench development
 
-This repository's `tasks/AGENTS.md` points to the shared template. Update
+This repository's `.dev/tasks/AGENTS.md` points to the shared template. Update
 that template when the common workflow changes.
 
 Run `pixi run copier-refresh` to render the current working-tree template,
@@ -61,7 +61,7 @@ When adding a starter Pixi task, dependency, script, or workspace rule, use it i
 this repository too. Run `copier-refresh` to sync the starter tasks and
 dependencies. Mirror the default rule text under `Shared workspace rules` in
 `AGENTS.md`. Shared planning
-guidance comes from `template/tasks/AGENTS.md` in both workspaces. Repository
+guidance comes from `template/.dev/tasks/AGENTS.md` in both workspaces. Repository
 development and Copier maintenance tasks can stay in the repository manifest.
 
 CI also installs the pinned package in a fresh rendered workspace and exercises

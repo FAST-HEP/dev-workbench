@@ -93,9 +93,10 @@ def ask(message: str, json_output: bool) -> str:
 
 
 def review_import(
-    path, document, original, discovered, *, source_name=None, bulk_location=None, preview=False, json_output=False,
+    root: Path, path: Path, document, original, discovered, *,
+    source_name=None, bulk_location=None, preview=False, json_output=False,
 ):
-    report = plan_import(path.parent, document.get("repositories", []), discovered, source_name, preview)
+    report = plan_import(root, document.get("repositories", []), discovered, source_name, preview)
     if not json_output:
         for conflict in report["conflicts"]:
             print(f"Conflict: {conflict['path']} ({conflict['url']}, {conflict['reason']})")
@@ -114,7 +115,7 @@ def review_import(
         with NamedTemporaryFile(mode="w+", encoding="utf-8", prefix="dev-workbench-decisions-") as decisions:
             if bulk_location is not None:
                 reply = ask(f"Add all {len(candidates)} repositories from {bulk_location} "
-                            f"to {path.name}? Checkouts happen separately. [y/N] ", json_output)
+                            f"to {path.relative_to(root)}? Checkouts happen separately. [y/N] ", json_output)
                 decision = "y" if reply.strip().lower() == "y" else "n"
                 decisions.write(f"{decision}\n" * len(candidates))
             else:

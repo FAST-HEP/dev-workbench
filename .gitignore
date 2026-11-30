@@ -5,5 +5,6 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-/tasks/*
-!/tasks/AGENTS.md
+/.dev/tasks/*
+!/.dev/tasks/AGENTS.md
+/.dev/worktrees/

@@ -1,6 +1,6 @@
 # Dev Workbench
 
-Bootstrap and manage multi-repository development workspaces with Pixi. Dev Workbench records the repositories you choose in `.dev-workbench.toml`, discovers projects on GitHub and GitLab, and reports the state of local checkouts. Run the CLI as `dev-workbench` or use the shorter `dev` alias, for example `pixi run dev status`.
+Bootstrap and manage multi-repository development workspaces with Pixi. Dev Workbench records the repositories you choose in `.dev/config.toml`, discovers projects on GitHub and GitLab, and reports the state of local checkouts. Run the CLI as `dev-workbench` or use the shorter `dev` alias, for example `pixi run dev status`.
 
 ## Start a workspace
 
@@ -18,10 +18,15 @@ If a workspace has a saved package revision, use `copier update --data package_r
 
 Add `fasthep-dev-workbench` to your Pixi manifest under `[pypi-dependencies]`, using the Git URL and a pinned `rev`. Existing tasks, guidance, and checkout paths can stay in place.
 
-From the workspace root, create the manifest if it is missing:
+When upgrading a workspace with the old layout, move `.dev-workbench.toml` to
+`.dev/config.toml` and `tasks/` to `.dev/tasks/`. Keep the existing inventory
+and notes. Inventory paths still start at the workspace root.
+
+For a workspace without a config, create one from the workspace root:
 
 ```sh
-[ -f .dev-workbench.toml ] || touch .dev-workbench.toml
+mkdir -p .dev
+[ -f .dev/config.toml ] || touch .dev/config.toml
 ```
 
 You can populate the manifest manually, discover repositories from a configured
@@ -60,7 +65,7 @@ Discovery prompts you to accept (`y`), skip (`n` or Enter), or stop and save ear
 
 For reviews and research that need to read code across files, reuse a managed
 checkout or clone the repository into the workspace's external directory.
-Set the location in `.dev-workbench.toml` if it differs from the default:
+Set the location in the workspace config if it differs from the default:
 
 ```toml
 [workspace]
@@ -109,8 +114,8 @@ when the run ends.
 
 ## Local planning
 
-Keep task notes and planning files local under `tasks/` and use issues to
-share work. Copier seeds a trackable `tasks/AGENTS.md` and an ignored index
+Keep task notes and planning files local under `.dev/tasks/` and use issues to
+share work. Copier seeds a trackable `.dev/tasks/AGENTS.md` and an ignored index
 for new workspaces. Existing workspaces can use their current planning files.
 
 Start a local note with `pixi run dev-workbench task new "Describe the work"`.

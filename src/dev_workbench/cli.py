@@ -80,7 +80,7 @@ def command_errors(*, json_errors=False):
 
 
 def report_inventory(action, json_output):
-    with command_errors():
+    with command_errors(json_errors=json_output):
         path, document, _ = load_workspace()
         repositories = document.get("repositories", [])
         validate_inventory(path.parent, repositories)
@@ -144,7 +144,7 @@ def import_existing_command(preview: Preview = False, json_output: JsonOutput = 
 @planning_app.command("check")
 def planning_check(json_output: JsonOutput = False):
     """Validate the local task index and optional roadmap."""
-    with command_errors():
+    with command_errors(json_errors=json_output):
         path = find_manifest(Path.cwd())
         report = check_planning(path.parent)
         if json_output:

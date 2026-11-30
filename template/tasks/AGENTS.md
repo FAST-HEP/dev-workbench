@@ -69,7 +69,8 @@ not require a roadmap from workspaces that only use an index.
 
 JSON reports contain `index_present`, `roadmap_present`, and a `diagnostics`
 array with `code`, `path`, and `message` fields. Exit status is 0 for a
-valid plan and 1 for validation errors.
+valid plan and 1 for validation errors. If the command cannot produce a
+report, it exits with status 1 and writes a JSON object with an `error` field.
 
 ## View the roadmap
 

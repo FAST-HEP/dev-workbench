@@ -1,6 +1,8 @@
 import json
 import subprocess
 
+import pytest
+
 from dev_workbench.cli import main
 
 
@@ -26,7 +28,7 @@ def test_checkout_is_repeatable_and_status_finds_parent(tmp_path, monkeypatch, c
     assert json.loads(capsys.readouterr().out)[0]["state"] == "present"
 
 
-def test_checkout_preserves_occupied_destination(tmp_path, monkeypatch):
+def test_checkout_preserves_occupied_destination(tmp_path, monkeypatch, capsys):
     (tmp_path / ".dev-workbench.toml").write_text(
         '[[repositories]]\npath = "local"\nurl = "https://example.org/a/b.git"\n'
     )
@@ -35,7 +37,28 @@ def test_checkout_preserves_occupied_destination(tmp_path, monkeypatch):
     note.write_text("keep")
     monkeypatch.chdir(tmp_path)
     assert main(["checkout"]) == 1
+    capsys.readouterr()
+    assert main(["checkout", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out) == [
+        {"path": "local", "url": "https://example.org/a/b.git", "state": "occupied"}
+    ]
     assert note.read_text() == "keep"
+
+
+@pytest.mark.parametrize("command", [("status",), ("checkout",), ("planning", "check")])
+def test_missing_manifest_errors_use_requested_output_format(command, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    message = f"No .dev-workbench.toml found above {tmp_path}"
+
+    assert main([*command, "--json"]) == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"error": message}
+    assert output.err == ""
+
+    assert main(list(command)) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == f"dev-workbench: {message}\n"
 
 
 def test_discovery_stop_saves_earlier_choices(tmp_path, monkeypatch):

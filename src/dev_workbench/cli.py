@@ -243,8 +243,9 @@ def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
 
 
 def main(argv=None):
+    prog_name = "dev" if Path(sys.argv[0]).stem == "dev" else "dev-workbench"
     try:
-        app(args=argv, prog_name="dev-workbench")
+        app(args=argv, prog_name=prog_name)
     except SystemExit as error:
         return error.code
     return 0

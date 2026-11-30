@@ -71,7 +71,6 @@ def test_starter_matches_repository(rendered_workspace):
     repo_rules = (ROOT / "AGENTS.md").read_text().split("## Shared workspace rules\n", 1)[1]
     assert repo_rules.split("\n## ", 1)[0].strip() == starter_rules.strip(), "Sync shared rules in AGENTS.md"
     assert (rendered_workspace / ".dev/tasks/AGENTS.md").read_bytes() == (ROOT / "template/.dev/tasks/AGENTS.md").read_bytes()
-    assert "(../../template/.dev/tasks/AGENTS.md)" in (ROOT / ".dev/tasks/AGENTS.md").read_text()
 
     for script in (rendered_workspace / "scripts").rglob("*"):
         if script.is_file():
@@ -166,9 +165,13 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     assert "# Keep the development constraint." in local_pixi.read_text()
     index = workspace / ".dev/tasks/INDEX.md"
     index.write_text("Keep the existing index\n")
+    guidance = workspace / ".dev/tasks/AGENTS.md"
+    copier_guidance = source / "template/.dev/tasks/AGENTS.md"
+    assert guidance.read_bytes() == copier_guidance.read_bytes()
 
     copier_seed = source / "template/.dev/templates/task-seed.md.jinja.jinja"
     copier_seed.write_text(copier_seed.read_text().replace("# {{ title }}", "# Next: {{ title }}"))
+    copier_guidance.write_text(copier_guidance.read_text().replace("# Local planning", "# Updated planning"))
     copier_pixi = source / "template/pixi.toml.jinja"
     copier_pixi.write_text(
         copier_pixi.read_text().replace('status = "dev-workbench status"', 'status = "dev-workbench status --json"')
@@ -176,6 +179,7 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     )
     refresh(source, workspace)
     assert seed.read_text().startswith("# Next: {{ title }}")
+    assert guidance.read_bytes() == copier_guidance.read_bytes()
     assert index.read_text() == "Keep the existing index\n"
     refreshed_pixi = local_pixi.read_bytes()
     pixi = tomllib.loads(refreshed_pixi.decode())

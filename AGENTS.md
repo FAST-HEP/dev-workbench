@@ -25,7 +25,7 @@ Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-des
 ## Development and planning
 
 - Once Pixi tasks exist, use the relevant tasks for verification. For packaging changes, verify the pinned package from a separate consumer workspace.
-- Keep durable designs in `docs/` and local planning notes in `.dev/tasks/`. Before creating task notes or changing the index, roadmap, or issue mirrors, read the [shared planning guidance](template/.dev/tasks/AGENTS.md). See [local setup](docs/planning.md) for wiring it into `.dev/tasks/`. Update the relevant command documentation when behaviour changes.
+- Keep durable designs in `docs/` and local planning notes in `.dev/tasks/`. Before creating task notes or changing the index, roadmap, or issue mirrors, read the planning guidance. On a fresh checkout, read the [template source](template/.dev/tasks/AGENTS.md). The `copier-refresh` task generates the local copy. See [local setup](docs/planning.md). Update the relevant command documentation when behaviour changes.
 - Consult the [roadmap](docs/roadmap.md) when planning new commands or adapting FAST-HEP scripts.
 
 ## Commits

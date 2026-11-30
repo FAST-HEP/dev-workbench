@@ -44,14 +44,14 @@ the seed to `.dev/templates/` and update `task.seed_template` to match.
 
 ## Dev Workbench development
 
-This repository's `.dev/tasks/AGENTS.md` points to the shared template. Update
-that template when the common workflow changes.
+Read the [shared planning guidance](../template/.dev/tasks/AGENTS.md) on a fresh
+checkout. Edit that source when the common workflow changes.
 
 Run `pixi run copier-refresh` to render the current working-tree template,
-including uncommitted changes. The task refreshes the generated seed at
+including uncommitted changes. It generates `.dev/tasks/AGENTS.md` and
 `.dev/templates/task-seed.md.jinja` and initializes a missing local manifest
 and index. It points the manifest at the generated seed unless you selected
-a custom one.
+a custom one. Git ignores the generated files in this repository.
 It also adds or updates starter tasks in this repository's `pixi.toml` and adds
 missing starter dependencies. It preserves local dependency versions, the
 editable package install, and entries outside the current starter. Existing

@@ -6,6 +6,5 @@ __pycache__/
 build/
 dist/
 /.dev/tasks/*
-!/.dev/tasks/AGENTS.md
 /.dev/templates/task-seed.md.jinja
 /.dev/worktrees/

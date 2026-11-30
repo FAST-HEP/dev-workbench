@@ -105,7 +105,13 @@ def refresh(source: Path, workspace: Path) -> Path:
         index = workspace / TASKS / "INDEX.md"
         if not index.resolve().is_relative_to(workspace):
             raise ValueError("The task index destination escapes the repository.")
+        guidance = index.with_name("AGENTS.md")
+        if guidance.is_symlink():
+            raise ValueError(f"Expected {guidance.relative_to(workspace)} to be a regular local file.")
         index.parent.mkdir(exist_ok=True)
+        rendered_guidance = (rendered / TASKS / guidance.name).read_bytes()
+        if not guidance.exists() or guidance.read_bytes() != rendered_guidance:
+            guidance.write_bytes(rendered_guidance)
         try:
             with index.open("xb") as output:
                 output.write((rendered / TASKS / "INDEX.md").read_bytes())
@@ -118,4 +124,4 @@ def refresh(source: Path, workspace: Path) -> Path:
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     seed = refresh(root, root)
-    print(f"Refreshed {seed.as_posix()} and shared Pixi entries from the current Copier template.")
+    print(f"Refreshed {seed.as_posix()}, {TASKS}/AGENTS.md, and shared Pixi entries from the current Copier template.")

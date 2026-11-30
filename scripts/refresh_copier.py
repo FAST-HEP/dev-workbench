@@ -12,8 +12,6 @@ from tomlkit.toml_document import TOMLDocument
 from dev_workbench.planning import TASKS
 from dev_workbench.workspace import CONFIG, save_manifest
 
-GENERATED = Path("build/copier-local")
-
 
 def merge_pixi_section(starter: TOMLDocument | Table | InlineTable, local: TOMLDocument | Table | InlineTable) -> None:
     for table in ("tasks", "dependencies", "pypi-dependencies"):
@@ -76,8 +74,7 @@ def refresh(source: Path, workspace: Path) -> Path:
         seed_path = Path(tomlkit.parse(starter)["task"]["seed_template"])
         if seed_path.is_absolute() or ".." in seed_path.parts:
             raise ValueError("The Copier seed template path must be relative to the rendered workspace.")
-        generated = GENERATED / seed_path
-        seed = workspace / generated
+        seed = workspace / seed_path
         if not seed.resolve().is_relative_to(workspace):
             raise ValueError("The generated seed destination escapes the repository.")
 
@@ -91,11 +88,9 @@ def refresh(source: Path, workspace: Path) -> Path:
             raise ValueError(f"Expected a [task] table in {manifest.relative_to(workspace)}.")
         configured = task.get("seed_template")
         raw_template = (Path("template") / seed_path).as_posix() + ".jinja"
-        # Existing local manifests may point to the raw Copier source.
-        if (configured is None or configured == raw_template
-                or str(configured).startswith(f"{GENERATED.as_posix()}/")
-                or (original is None and configured == seed_path.as_posix())):
-            task["seed_template"] = generated.as_posix()
+        # Switch configs that still point to the old generated directory or raw Copier source.
+        if configured is None or configured == raw_template or str(configured).startswith("build/copier-local/"):
+            task["seed_template"] = seed_path.as_posix()
 
         seed.parent.mkdir(parents=True, exist_ok=True)
         seed.write_bytes((rendered / seed_path).read_bytes())
@@ -117,7 +112,7 @@ def refresh(source: Path, workspace: Path) -> Path:
         except FileExistsError:
             pass
         refresh_pixi(rendered / "pixi.toml", workspace / "pixi.toml")
-    return generated
+    return seed_path
 
 
 if __name__ == "__main__":

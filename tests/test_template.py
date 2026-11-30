@@ -1,40 +1,129 @@
+import json
+import os
+import subprocess
 import tomllib
 from pathlib import Path
-from shutil import copy2, copytree
+from shutil import copy2, copytree, ignore_patterns
 
-import yaml
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+import pytest
+from copier import run_copy
 
 from scripts.refresh_copier import refresh
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_default_guidance_and_pinned_package():
-    config = yaml.safe_load((ROOT / "copier.yml").read_text())
-    defaults = {name: config[name]["default"] for name in ("commit_convention", "ai_label", "package_ref")}
-    env = Environment(loader=FileSystemLoader(ROOT / "template"), undefined=StrictUndefined)
-    answers = dict(defaults, workspace_name="lz", package_repository="https://example.org/dev-workbench.git")
-    guidance = env.get_template("AGENTS.md.jinja").render(**answers)
-    assert "Conventional Commits" in guidance
-    assert "`AI` label" in guidance
-    assert "`[workspace].external_dir`" in guidance
-    manifest = tomllib.loads((ROOT / "template/.dev-workbench.toml").read_text())
-    assert manifest["workspace"]["external_dir"] == "external"
-    pixi = tomllib.loads(env.get_template("pixi.toml.jinja").render(**answers))
-    assert pixi["pypi-dependencies"]["fasthep-dev-workbench"]["rev"] == "2026.11.0"
+@pytest.fixture(scope="module")
+def template_repository(tmp_path_factory):
+    source = tmp_path_factory.mktemp("template-source")
+    for name in ("copier.yml", "pyproject.toml", "README.md"):
+        copy2(ROOT / name, source)
+    for name in ("template", "src"):
+        copytree(ROOT / name, source / name, ignore=ignore_patterns("__pycache__", "*.egg-info"))
 
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
 
-def test_custom_commit_convention_and_disabled_label():
-    env = Environment(loader=FileSystemLoader(ROOT / "template"), undefined=StrictUndefined)
-    guidance = env.get_template("AGENTS.md.jinja").render(
-        workspace_name="test", commit_convention="project commit style", ai_label=""
+    git("init", "-q")
+    git("add", ".")
+    git(
+        "-c", "user.name=Copier Test", "-c", "user.email=copier@example.org",
+        "commit", "-qm", "test: snapshot Copier source", "--no-gpg-sign",
     )
+    return source, git("rev-parse", "HEAD")
+
+
+@pytest.fixture(scope="module")
+def rendered_workspace(template_repository, tmp_path_factory):
+    source, revision = template_repository
+    workspace = tmp_path_factory.mktemp("rendered-workspace")
+    run_copy(
+        str(source), workspace, vcs_ref=revision, defaults=True, quiet=True,
+        data={"workspace_name": "consumer", "package_repository": source.as_uri()},
+    )
+    return workspace
+
+
+def test_default_guidance_and_pinned_package(rendered_workspace, template_repository):
+    source, revision = template_repository
+    manifest = tomllib.loads((rendered_workspace / ".dev-workbench.toml").read_text())
+    assert manifest["workspace"]["external_dir"] == "external"
+    pixi = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
+    assert pixi["pypi-dependencies"]["fasthep-dev-workbench"] == {"git": source.as_uri(), "rev": revision}
+
+
+def test_starter_matches_repository(rendered_workspace):
+    starter = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
+    repository = tomllib.loads((ROOT / "pixi.toml").read_text())
+    repo_features = repository.get("feature", {})
+    sections = [("default", starter, repository)]
+    sections.extend((name, section, repo_features.get(name, {})) for name, section in starter.get("feature", {}).items())
+    for feature, starter_section, repo_section in sections:
+        for name, task in starter_section.get("tasks", {}).items():
+            assert repo_section.get("tasks", {}).get(name) == task, f"Sync shared Pixi task {feature}.{name}"
+        for table in ("dependencies", "pypi-dependencies"):
+            missing = starter_section.get(table, {}).keys() - repo_section.get(table, {}).keys()
+            assert not missing, f"Install starter {feature} {table} in this repository: {sorted(missing)}"
+
+    starter_rules = (rendered_workspace / "AGENTS.md").read_text().partition("\n\n")[2]
+    repo_rules = (ROOT / "AGENTS.md").read_text().split("## Shared workspace rules\n", 1)[1]
+    assert repo_rules.split("\n## ", 1)[0].strip() == starter_rules.strip(), "Sync shared rules in AGENTS.md"
+    assert (rendered_workspace / "tasks/AGENTS.md").read_bytes() == (ROOT / "template/tasks/AGENTS.md").read_bytes()
+    assert "(../template/tasks/AGENTS.md)" in (ROOT / "tasks/AGENTS.md").read_text()
+
+    for script in (rendered_workspace / "scripts").rglob("*"):
+        if script.is_file():
+            relative = script.relative_to(rendered_workspace)
+            repo_script = ROOT / relative
+            assert repo_script.is_file() and repo_script.read_bytes() == script.read_bytes(), (
+                f"Sync shared script {relative}"
+            )
+
+
+def test_custom_commit_convention_and_disabled_label(template_repository, tmp_path):
+    source, revision = template_repository
+    run_copy(
+        str(source), tmp_path, vcs_ref=revision, defaults=True, quiet=True,
+        data={
+            "workspace_name": "test",
+            "package_repository": source.as_uri(),
+            "package_ref": "custom-tag",
+            "commit_convention": "project commit style",
+            "ai_label": "",
+        },
+    )
+    guidance = (tmp_path / "AGENTS.md").read_text()
     assert "project commit style" in guidance
     assert "label" not in guidance
+    pixi = tomllib.loads((tmp_path / "pixi.toml").read_text())
+    assert pixi["pypi-dependencies"]["fasthep-dev-workbench"]["rev"] == "custom-tag"
 
 
-def test_copier_refresh_renders_current_seed_and_preserves_local_index(tmp_path):
+@pytest.mark.skipif(os.environ.get("DEV_WORKBENCH_TEST_PINNED") != "1", reason="requires fresh Pixi resolution")
+def test_starter_runs_with_pinned_package(rendered_workspace):
+    def run(*args):
+        return subprocess.check_output(
+            ["pixi", "run", "--manifest-path", str(rendered_workspace / "pixi.toml"), *args],
+            cwd=rendered_workspace,
+            text=True,
+        )
+
+    assert json.loads(run("status", "--json")) == []
+    assert json.loads(run("--locked", "checkout", "--json")) == []
+    run("--locked", "discover", "--help")
+    assert json.loads(run("--locked", "dev-workbench", "planning", "check", "--json"))["diagnostics"] == []
+    assert json.loads(run("--locked", "dev-workbench", "roadmap", "show", "--json"))["ready"] == []
+    task = json.loads(run("--locked", "dev-workbench", "task", "new", "Smoke test", "--json"))
+    draft = json.loads(run("--locked", "dev-workbench", "issue", "draft", task["id"], "--json"))
+    assert draft["title"] == "Smoke test"
+    link = json.loads(run(
+        "--locked", "dev-workbench", "task", "link", task["id"],
+        "https://github.com/example/project/issues/1", "--json",
+    ))
+    assert link["changed"]
+
+
+def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     copy2(ROOT / "copier.yml", source)
@@ -46,21 +135,49 @@ def test_copier_refresh_renders_current_seed_and_preserves_local_index(tmp_path)
         '[task]\nseed_template = "template/.workbench/templates/task-seed.md.jinja.jinja"\n'
         '[[repositories]]\npath = "flow"\nurl = "git@example.org:flow.git"\n'
     )
+    local_pixi = workspace / "pixi.toml"
+    local_pixi.write_text(
+        '[workspace]\nname = "local"\n'
+        '[dependencies]\npython = "3.13.*"  # Keep the development constraint.\n'
+        '[pypi-dependencies]\nfasthep-dev-workbench = { path = ".", editable = true }\n'
+        '[tasks]\nstatus = "old command"\ncopier-check = "pytest"\n'
+    )
 
     refresh(source, workspace)
     config = tomllib.loads(manifest.read_text())
     seed = workspace / config["task"]["seed_template"]
     assert config["repositories"][0]["path"] == "flow"
     assert seed.read_text() == (ROOT / "src/dev_workbench/templates/task-seed.md.jinja").read_text()
+    pixi = tomllib.loads(local_pixi.read_text())
+    assert pixi["workspace"]["name"] == "local"
+    assert pixi["dependencies"] == {"python": "3.13.*", "git": "*"}
+    assert pixi["pypi-dependencies"] == {"fasthep-dev-workbench": {"path": ".", "editable": True}}
+    assert pixi["tasks"] == {
+        "status": "dev-workbench status",
+        "copier-check": "pytest",
+        "discover": "dev-workbench discover",
+        "checkout": "dev-workbench checkout",
+    }
+    assert "# Keep the development constraint." in local_pixi.read_text()
     index = workspace / "tasks/INDEX.md"
     index.write_text("Keep the existing index\n")
 
     copier_seed = source / "template/.workbench/templates/task-seed.md.jinja.jinja"
     copier_seed.write_text(copier_seed.read_text().replace("# {{ title }}", "# Next: {{ title }}"))
+    copier_pixi = source / "template/pixi.toml.jinja"
+    copier_pixi.write_text(
+        copier_pixi.read_text().replace('status = "dev-workbench status"', 'status = "dev-workbench status --json"')
+        + '\n[feature.quality.dependencies]\nruff = "*"\n[feature.quality.tasks]\nquality = "ruff check"\n'
+    )
     refresh(source, workspace)
     assert seed.read_text().startswith("# Next: {{ title }}")
     assert index.read_text() == "Keep the existing index\n"
+    refreshed_pixi = local_pixi.read_bytes()
+    pixi = tomllib.loads(refreshed_pixi.decode())
+    assert pixi["tasks"]["status"] == "dev-workbench status --json"
+    assert pixi["feature"]["quality"] == {"dependencies": {"ruff": "*"}, "tasks": {"quality": "ruff check"}}
 
     manifest.write_text('[task]\nseed_template = "custom.jinja"\n')
     refresh(source, workspace)
     assert tomllib.loads(manifest.read_text())["task"]["seed_template"] == "custom.jinja"
+    assert local_pixi.read_bytes() == refreshed_pixi

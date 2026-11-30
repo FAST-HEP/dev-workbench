@@ -10,6 +10,8 @@ Dev Workbench gives multi-repo workspaces a shared way to discover, register, ch
 
 Start with a tagged Git release installed as a PyPI dependency through Pixi. Each workspace commits its resolved `pixi.lock`. The package repository must be readable wherever the pilots run. Revisit package-index publishing once distribution needs are known.
 
+Copier defaults the package pin to the exact commit used to render the workspace. Workspaces can explicitly select a different package tag or commit.
+
 Copier generates `.dev-workbench.toml`, a minimal `pixi.toml`, starter `AGENTS.md`, and ignore rules for local `tasks/` notes. These files become workspace-owned after bootstrap. Existing workspaces add the dependency, a manifest, and whichever Pixi task wrappers they want. They retain ownership of their current files, planning conventions, and checkout paths.
 
 During setup, Copier defaults the generated `AGENTS.md` to Conventional Commits and the `AI` label for AI-assisted pull requests and merge requests. Users can override the commit convention and rename or disable the label independently. The starter records the selected rules as guidance.

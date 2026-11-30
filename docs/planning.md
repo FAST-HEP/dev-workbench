@@ -48,9 +48,22 @@ Run `pixi run copier-refresh` to render the current working-tree template,
 including uncommitted changes. The task refreshes the rendered seed under
 `build/copier-local/`, initializes a missing local manifest and index, and
 points the manifest at the generated seed unless you selected a custom one.
-Existing index content and repository inventory are preserved. Run it again
-after editing the Copier template, then exercise the result with
+It also adds or updates starter tasks in this repository's `pixi.toml` and adds
+missing starter dependencies. It preserves local dependency versions, the
+editable package install, and entries outside the current starter. Existing
+index content and repository inventory are preserved. Run it again after
+editing the Copier template, then exercise the result with
 `pixi run dev-workbench task new "Describe the work"`.
 
-Run `pixi run copier-check` for the template checks. They render a fresh
-snapshot of the working tree, so they also exercise uncommitted changes.
+Run `pixi run --locked copier-check` for the template checks. They render a
+fresh Git snapshot of the working tree, including uncommitted template changes.
+When adding a starter Pixi task, dependency, script, or workspace rule, use it in
+this repository too. Run `copier-refresh` to sync the starter tasks and
+dependencies. Mirror the default rule text under `Shared workspace rules` in
+`AGENTS.md`. Shared planning
+guidance comes from `template/tasks/AGENTS.md` in both workspaces. Repository
+development and Copier maintenance tasks can stay in the repository manifest.
+
+CI also installs the pinned package in a fresh rendered workspace and exercises
+the starter commands. To run that check locally, use
+`DEV_WORKBENCH_TEST_PINNED=1 pixi run --locked copier-check`.

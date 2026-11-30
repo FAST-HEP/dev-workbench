@@ -154,7 +154,7 @@ def checkout(root, repository):
     return status(root, repository)
 
 
-def save_manifest(path, document, original):
+def save_manifest(path, document, original, *, changed_message="Manifest changed during review. Run discovery again."):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                      prefix=f".{path.name}.", delete=False) as stream:
         temporary = Path(stream.name)
@@ -162,7 +162,7 @@ def save_manifest(path, document, original):
             stream.write(tomlkit.dumps(document))
             stream.close()
             if path.read_text(encoding="utf-8") != original:
-                raise ValueError("Manifest changed during review. Run discovery again.")
+                raise ValueError(changed_message)
             temporary.chmod(path.stat().st_mode & 0o777)
             os.replace(temporary, path)
         finally:

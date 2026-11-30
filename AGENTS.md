@@ -1,11 +1,17 @@
 # Dev Workbench development
 
-Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-design.md) before changing bootstrap, discovery, authentication, import, or checkout. This file guides development of the package. The Copier template supplies separate starter guidance for adopting workspaces.
+Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-design.md) before changing bootstrap, discovery, authentication, import, or checkout.
 
-## Workspace operations
+## Shared workspace rules
 
 - Resolve the workspace from the nearest enclosing `.dev-workbench.toml`. Use its accepted inventory to scope operations. Preserve dirty checkouts and untracked files.
 - For reviews or research that inspect code across files on a forge, reuse the registered local checkout. If none is available, clone into `[workspace].external_dir` from `.dev-workbench.toml` (default `external/`, relative to the workspace root). Inspect the relevant ref locally and preserve existing branches and uncommitted changes.
+- Read `tasks/AGENTS.md` before creating or updating local planning notes.
+- Follow Conventional Commits for commits.
+- Apply the `AI` label to pull requests and merge requests with AI-assisted changes.
+
+## Workspace operations
+
 - Keep status and discovery previews read-only. Import writes the manifest. Checkout clones missing repositories and reports existing matches or conflicts.
 - For commands that ask for decisions before applying changes, record those decisions in a private temporary file and apply from that file. Delete it after successful application or cancellation. Keep credentials out of the file and require fresh review before retrying a failed or interrupted action.
 - Exercise Git operations against temporary repositories in tests. If destructive commands are added later, provide a dry run and require interactive confirmation before execution.
@@ -22,7 +28,6 @@ Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-des
 - Keep durable designs in `docs/` and local planning notes in `tasks/`. Before creating task notes or changing the index, roadmap, or issue mirrors, read the [shared planning guidance](template/tasks/AGENTS.md). See [local setup](docs/planning.md) for wiring it into `tasks/`. Update the relevant command documentation when behaviour changes.
 - Consult the [roadmap](docs/roadmap.md) when planning new commands or adapting FAST-HEP scripts.
 
-## Commits and reviews
+## Commits
 
-- Use Conventional Commits. Keep each commit to one logical change.
-- Use the `AI` label on pull requests and merge requests with AI-assisted changes.
+- Keep each commit to one logical change.

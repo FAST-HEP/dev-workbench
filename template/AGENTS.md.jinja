@@ -1,6 +1,6 @@
 # {{ workspace_name }} workspace guidance
 
-- Use `.dev-workbench.toml` to identify managed repositories. Preserve uncommitted changes and untracked files in checkouts.
+- Resolve the workspace from the nearest enclosing `.dev-workbench.toml`. Use its accepted inventory to scope operations. Preserve dirty checkouts and untracked files.
 - For reviews or research that inspect code across files on a forge, reuse the registered local checkout. If none is available, clone into `[workspace].external_dir` from `.dev-workbench.toml` (default `external/`, relative to the workspace root). Inspect the relevant ref locally and preserve existing branches and uncommitted changes.
 - Read `tasks/AGENTS.md` before creating or updating local planning notes.
 {% if commit_convention %}- Follow {{ commit_convention }} for commits.

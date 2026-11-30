@@ -15,8 +15,9 @@ package_repository:
 
 package_ref:
   type: str
-  default: "2026.11.0"
-  help: Dev Workbench package tag or revision
+  default: ""
+  help: Dev Workbench package tag or commit (leave blank to use this template's commit)
+  validator: "{% if not package_ref and not _copier_conf.vcs_ref_hash %}Enter a package tag or commit when copying from an unversioned directory.{% endif %}"
 
 commit_convention:
   type: str

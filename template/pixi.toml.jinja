@@ -8,7 +8,7 @@ python = ">=3.13"
 git = "*"
 
 [pypi-dependencies]
-fasthep-dev-workbench = { git = {{ package_repository | tojson }}, rev = {{ package_ref | tojson }} }
+fasthep-dev-workbench = { git = {{ package_repository | tojson }}, rev = {{ (package_ref or _copier_conf.vcs_ref_hash) | tojson }} }
 
 [tasks]
 status = "dev-workbench status"

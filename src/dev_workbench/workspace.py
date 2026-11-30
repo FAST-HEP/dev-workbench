@@ -143,10 +143,12 @@ def status(root, repository):
     return dict(report, state="present", dirty=bool(changes.stdout))
 
 
-def checkout(root, repository):
+def checkout(root, repository, *, allowed=True):
     report = status(root, repository)
     if report["state"] != "missing":
         return report
+    if not allowed:
+        return dict(report, state="policy-denied")
     destination = checkout_path(root, repository["path"])
     result = git("clone", "--", repository["url"], destination)
     if result.returncode:

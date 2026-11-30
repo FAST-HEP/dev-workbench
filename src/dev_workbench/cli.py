@@ -15,24 +15,29 @@ from tomlkit.items import Table
 from .imports import ask, review_import
 from .issues import draft_issue, link_task
 from .planning import check_planning, create_task, show_roadmap
+from .policy import ChangeSize, resolve_policy
 from .providers import discover
 from .workspace import (
     checkout,
     existing_repositories,
-    find_workspace,
     status,
     validate_inventory,
 )
+from .worktrees import add_worktree, list_worktrees, resolve_workspace
 
 app = typer.Typer(add_completion=False, help=__doc__, pretty_exceptions_show_locals=False)
 issue_app = typer.Typer(help="Draft or inspect tracking issues", no_args_is_help=True)
 task_app = typer.Typer(help="Manage local task notes", no_args_is_help=True)
 planning_app = typer.Typer(help="Inspect local task and roadmap files", no_args_is_help=True)
 roadmap_app = typer.Typer(help="Inspect the workspace roadmap", no_args_is_help=True)
+policy_app = typer.Typer(help="Inspect workspace permissions", no_args_is_help=True)
+worktree_app = typer.Typer(help="Create and inspect local worktrees", no_args_is_help=True)
 app.add_typer(task_app, name="task")
 app.add_typer(issue_app, name="issue")
 app.add_typer(planning_app, name="planning")
 app.add_typer(roadmap_app, name="roadmap")
+app.add_typer(policy_app, name="policy")
+app.add_typer(worktree_app, name="worktree")
 
 JsonOutput = Annotated[bool, typer.Option("--json", help="Write a machine-readable result.")]
 Preview = Annotated[bool, typer.Option("--preview", help="Show candidates without updating the inventory.")]
@@ -62,7 +67,7 @@ def review(root, path, document, original, source_name, bulk, credentials, *, pr
 
 
 def load_workspace():
-    root, path = find_workspace(Path.cwd())
+    root, path = resolve_workspace(Path.cwd())
     original = path.read_text(encoding="utf-8")
     return root, path, tomlkit.parse(original), original
 
@@ -84,7 +89,11 @@ def report_inventory(action, json_output):
         root, _, document, _ = load_workspace()
         repositories = document.get("repositories", [])
         validate_inventory(root, repositories)
-        reports = [action(root, repository) for repository in repositories]
+        if action is checkout:
+            can_checkout = resolve_policy(document).actions["checkout"]
+            reports = [checkout(root, repository, allowed=can_checkout) for repository in repositories]
+        else:
+            reports = [status(root, repository) for repository in repositories]
         if json_output:
             print(json.dumps(reports, indent=2))
         else:
@@ -129,6 +138,8 @@ def discover_command(
                                   output=sys.stderr if json_output else sys.stdout)
     with command_errors(json_errors=json_output):
         root, path, document, original = load_workspace()
+        if not preview:
+            resolve_policy(document).require("inventory.import")
         review(root, path, document, original, source, bulk, credentials, preview=preview, json_output=json_output)
 
 
@@ -137,6 +148,8 @@ def import_existing_command(preview: Preview = False, json_output: JsonOutput = 
     """Review local checkouts and declared submodules."""
     with command_errors(json_errors=json_output):
         root, path, document, original = load_workspace()
+        if not preview:
+            resolve_policy(document).require("inventory.import")
         review_import(root, path, document, original, existing_repositories(root),
                       preview=preview, json_output=json_output)
 
@@ -145,7 +158,7 @@ def import_existing_command(preview: Preview = False, json_output: JsonOutput = 
 def planning_check(json_output: JsonOutput = False):
     """Validate the local task index and optional roadmap."""
     with command_errors(json_errors=json_output):
-        root, _ = find_workspace(Path.cwd())
+        root, _ = resolve_workspace(Path.cwd())
         report = check_planning(root)
         if json_output:
             print(json.dumps(report, indent=2))
@@ -164,7 +177,7 @@ def planning_check(json_output: JsonOutput = False):
 def roadmap_show(json_output: JsonOutput = False):
     """Show dependency order and ready work from the local roadmap."""
     with command_errors(json_errors=json_output):
-        root, _ = find_workspace(Path.cwd())
+        root, _ = resolve_workspace(Path.cwd())
         report = show_roadmap(root)
         if json_output:
             print(json.dumps(report, indent=2))
@@ -198,6 +211,7 @@ def task_new(
     """Create a local seed and index entry."""
     with command_errors(json_errors=json_output):
         root, path, document, _ = load_workspace()
+        resolve_policy(document).require("task.new")
         if repo is not None:
             repositories = document.get("repositories", [])
             if not any(repository["path"] == repo for repository in repositories):
@@ -219,7 +233,7 @@ def task_new(
 def issue_draft(task_id: str, json_output: JsonOutput = False):
     """Render a reviewable issue draft from an indexed task note."""
     with command_errors(json_errors=json_output):
-        root, _ = find_workspace(Path.cwd())
+        root, _ = resolve_workspace(Path.cwd())
         result = draft_issue(root, task_id)
         if json_output:
             print(json.dumps(result, indent=2))
@@ -233,7 +247,8 @@ def issue_draft(task_id: str, json_output: JsonOutput = False):
 def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
     """Record an existing issue in a task note and its index entry."""
     with command_errors(json_errors=json_output):
-        root, _ = find_workspace(Path.cwd())
+        root, _, document, _ = load_workspace()
+        resolve_policy(document).require("task.link")
         result = link_task(root, task_id, issue_url)
         if json_output:
             print(json.dumps(result, indent=2))
@@ -241,6 +256,73 @@ def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
             print(f"Linked {task_id} to {result['issue_url']} in {result['note']} and {result['index']}.")
         else:
             print(f"{task_id} is already linked to {result['issue_url']}.")
+
+
+@policy_app.command("show")
+def policy_show(
+    change_size: Annotated[ChangeSize | None, typer.Option("--change-size")] = None,
+    json_output: JsonOutput = False,
+):
+    """Show effective workspace permissions and worktree requirements."""
+    with command_errors(json_errors=json_output):
+        _, _, document, _ = load_workspace()
+        report = resolve_policy(document).report(change_size)
+        if json_output:
+            print(json.dumps(report, indent=2))
+            return
+        print(f"Policy: {report['preset']}")
+        for action, allowed in report["actions"].items():
+            print(f"  {action}: {'allowed' if allowed else 'denied'}")
+        print(f"  git.push: {report['push']}")
+        required = "required" if report["worktree_required"] else "optional"
+        print(f"Worktree: {required} for {report['change_size']} changes ({report['worktree_mode']})")
+        print(f"Worktree directory: {report['worktree_dir']}")
+
+
+@worktree_app.command("add")
+def worktree_add(
+    branch: str,
+    repo: Annotated[str, typer.Option("--repo", help="Inventory path, or . for the workspace repository.")],
+    base: Annotated[str, typer.Option("--base", help="Local branch, tag, or commit.")] = "HEAD",
+    name: Annotated[str | None, typer.Option("--name", help="Override the derived directory name.")] = None,
+    preview: Annotated[bool, typer.Option("--preview", help="Show the plan without changing files or refs.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Create a new branch and worktree in the workspace."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        report = add_worktree(root, document, repo, branch, base, name, preview=preview)
+        if json_output:
+            print(json.dumps(report, indent=2))
+        else:
+            print(f"{report['state']}: {report['repository']} / {report['branch']} from {report['base']} at {report['path']}")
+            for conflict in report["conflicts"]:
+                print(f"  {conflict}")
+            if "error" in report:
+                print(report["error"], file=sys.stderr)
+                if "git_exit_code" in report:
+                    print(f"Git exit code: {report['git_exit_code']}", file=sys.stderr)
+                print(f"Branch exists: {report['branch_exists']}. Worktree exists: {report['worktree_exists']}.")
+                print(f"Destination exists: {report['path_exists']}.")
+        if not preview and report["state"] != "created":
+            raise typer.Exit(1)
+
+
+@worktree_app.command("list")
+def worktree_list(json_output: JsonOutput = False):
+    """List registered worktrees and their local state."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        entries = list_worktrees(root, document)
+        if json_output:
+            print(json.dumps(entries, indent=2))
+        elif not entries:
+            print("No registered worktrees.")
+        else:
+            for entry in entries:
+                branch = "branch present" if entry["branch_exists"] else "branch absent"
+                worktree = "checkout present" if entry["worktree_exists"] else "checkout absent"
+                print(f"{entry['path']}: {entry['state']} ({entry['repository']} / {entry['branch']}, {branch}, {worktree})")
 
 
 def main(argv=None):

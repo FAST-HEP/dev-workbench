@@ -4,6 +4,11 @@
 # Workspace-relative location for temporary review and research clones.
 [workspace]
 external_dir = "external"
+worktree_dir = ".dev/worktrees"
+
+[policy]
+preset = "local-development"
+worktree_mode = "skip-for-small"
 
 [task]
 seed_template = ".dev/templates/task-seed.md.jinja"

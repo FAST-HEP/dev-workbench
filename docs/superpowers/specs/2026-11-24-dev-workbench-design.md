@@ -18,7 +18,7 @@ During setup, Copier defaults the generated `AGENTS.md` to Conventional Commits 
 
 ## Manifest and checkout
 
-Commit `.dev/config.toml` under the workspace root. Commands select the nearest enclosing root with `.dev/config.toml`. All relative paths still start at the workspace root. The manifest records discovery sources and their settings, plus the accepted inventory of repository URLs and workspace-relative paths. Users can write or edit the inventory directly. Credentials and token-file paths stay outside it.
+Commit `.dev/config.toml` under the workspace root. Commands select the nearest enclosing root with `.dev/config.toml`. A registered Workbench worktree verified against Git uses its owning workspace. All relative paths still start at the workspace root. The manifest records discovery sources and their settings, plus the accepted inventory of repository URLs and workspace-relative paths. Users can write or edit the inventory directly. Credentials and token-file paths stay outside it.
 
 Checkout operates on the accepted inventory. Clone missing repositories, recognise matching checkouts, and report occupied paths and mismatched remotes. Recognise SSH and HTTPS URLs for the same repository as equivalent. Rerunning checkout after a partial failure should pick up missing repositories without fetching, pulling, or changing existing checkouts. Git handles checkout authentication. FAST-HEP can register its existing submodules first and move to standalone clones in a separate migration that preserves the paths used by editable installs.
 

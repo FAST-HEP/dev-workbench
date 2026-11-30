@@ -9,10 +9,10 @@ from copier import run_copy
 from tomlkit.items import InlineTable, Table
 from tomlkit.toml_document import TOMLDocument
 
-from dev_workbench.workspace import save_manifest
+from dev_workbench.planning import TASKS
+from dev_workbench.workspace import CONFIG, save_manifest
 
 GENERATED = Path("build/copier-local")
-MANIFEST = ".dev-workbench.toml"
 
 
 def merge_pixi_section(starter: TOMLDocument | Table | InlineTable, local: TOMLDocument | Table | InlineTable) -> None:
@@ -72,7 +72,7 @@ def refresh(source: Path, workspace: Path) -> Path:
             defaults=True,
             quiet=True,
         )
-        starter = (rendered / MANIFEST).read_text(encoding="utf-8")
+        starter = (rendered / CONFIG).read_text(encoding="utf-8")
         seed_path = Path(tomlkit.parse(starter)["task"]["seed_template"])
         if seed_path.is_absolute() or ".." in seed_path.parts:
             raise ValueError("The Copier seed template path must be relative to the rendered workspace.")
@@ -81,14 +81,14 @@ def refresh(source: Path, workspace: Path) -> Path:
         if not seed.resolve().is_relative_to(workspace):
             raise ValueError("The generated seed destination escapes the repository.")
 
-        manifest = workspace / MANIFEST
-        if manifest.is_symlink():
-            raise ValueError(f"Expected {MANIFEST} to be a regular local file.")
+        manifest = workspace / CONFIG
+        if manifest.is_symlink() or not manifest.resolve().is_relative_to(workspace):
+            raise ValueError(f"Expected {manifest.relative_to(workspace)} to be a regular local file.")
         original = manifest.read_text(encoding="utf-8") if manifest.exists() else None
         document = tomlkit.parse(original if original is not None else starter)
         task = document.setdefault("task", tomlkit.table())
         if not isinstance(task, Table):
-            raise ValueError(f"Expected a [task] table in {MANIFEST}.")
+            raise ValueError(f"Expected a [task] table in {manifest.relative_to(workspace)}.")
         configured = task.get("seed_template")
         raw_template = (Path("template") / seed_path).as_posix() + ".jinja"
         # Existing local manifests may point to the raw Copier source.
@@ -101,18 +101,19 @@ def refresh(source: Path, workspace: Path) -> Path:
         seed.write_bytes((rendered / seed_path).read_bytes())
         updated = tomlkit.dumps(document)
         if original is None:
+            manifest.parent.mkdir(parents=True, exist_ok=True)
             with manifest.open("x", encoding="utf-8") as output:
                 output.write(updated)
         elif updated != original:
             save_manifest(manifest, document, original)
 
-        index = workspace / "tasks/INDEX.md"
+        index = workspace / TASKS / "INDEX.md"
         if not index.resolve().is_relative_to(workspace):
             raise ValueError("The task index destination escapes the repository.")
         index.parent.mkdir(exist_ok=True)
         try:
             with index.open("xb") as output:
-                output.write((rendered / "tasks/INDEX.md").read_bytes())
+                output.write((rendered / TASKS / "INDEX.md").read_bytes())
         except FileExistsError:
             pass
         refresh_pixi(rendered / "pixi.toml", workspace / "pixi.toml")

@@ -11,15 +11,15 @@ from urllib.parse import urlsplit
 
 import tomlkit
 
-MANIFEST = ".dev-workbench.toml"
+CONFIG = Path(".dev/config.toml")
 
 
-def find_manifest(start):
+def find_workspace(start: Path) -> tuple[Path, Path]:
     for directory in (start, *start.parents):
-        candidate = directory / MANIFEST
-        if candidate.is_file():
-            return candidate
-    raise ValueError(f"No {MANIFEST} found above {start}")
+        config = directory / CONFIG
+        if config.is_file():
+            return directory, config
+    raise ValueError(f"No {CONFIG} found above {start}")
 
 
 def identity(url):

@@ -46,7 +46,7 @@ def rendered_workspace(template_repository, tmp_path_factory):
 
 def test_default_guidance_and_pinned_package(rendered_workspace, template_repository):
     source, revision = template_repository
-    manifest = tomllib.loads((rendered_workspace / ".dev-workbench.toml").read_text())
+    manifest = tomllib.loads((rendered_workspace / ".dev/config.toml").read_text())
     assert manifest["workspace"]["external_dir"] == "external"
     pixi = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
     assert pixi["pypi-dependencies"]["fasthep-dev-workbench"] == {"git": source.as_uri(), "rev": revision}
@@ -68,8 +68,8 @@ def test_starter_matches_repository(rendered_workspace):
     starter_rules = (rendered_workspace / "AGENTS.md").read_text().partition("\n\n")[2]
     repo_rules = (ROOT / "AGENTS.md").read_text().split("## Shared workspace rules\n", 1)[1]
     assert repo_rules.split("\n## ", 1)[0].strip() == starter_rules.strip(), "Sync shared rules in AGENTS.md"
-    assert (rendered_workspace / "tasks/AGENTS.md").read_bytes() == (ROOT / "template/tasks/AGENTS.md").read_bytes()
-    assert "(../template/tasks/AGENTS.md)" in (ROOT / "tasks/AGENTS.md").read_text()
+    assert (rendered_workspace / ".dev/tasks/AGENTS.md").read_bytes() == (ROOT / "template/.dev/tasks/AGENTS.md").read_bytes()
+    assert "(../../template/.dev/tasks/AGENTS.md)" in (ROOT / ".dev/tasks/AGENTS.md").read_text()
 
     for script in (rendered_workspace / "scripts").rglob("*"):
         if script.is_file():
@@ -131,7 +131,8 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     copytree(ROOT / "template", source / "template")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    manifest = workspace / ".dev-workbench.toml"
+    manifest = workspace / ".dev/config.toml"
+    manifest.parent.mkdir(exist_ok=True)
     manifest.write_text(
         '[task]\nseed_template = "template/.workbench/templates/task-seed.md.jinja.jinja"\n'
         '[[repositories]]\npath = "flow"\nurl = "git@example.org:flow.git"\n'
@@ -160,7 +161,7 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
         "checkout": "dev-workbench checkout",
     }
     assert "# Keep the development constraint." in local_pixi.read_text()
-    index = workspace / "tasks/INDEX.md"
+    index = workspace / ".dev/tasks/INDEX.md"
     index.write_text("Keep the existing index\n")
 
     copier_seed = source / "template/.workbench/templates/task-seed.md.jinja.jinja"

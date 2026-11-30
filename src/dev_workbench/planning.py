@@ -17,6 +17,7 @@ from jinja2 import StrictUndefined, TemplateError
 from jinja2.sandbox import SandboxedEnvironment
 from yaml import YAMLError, safe_load  # type: ignore[import-untyped]
 
+TASKS = Path(".dev/tasks")
 TASK_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 INDEX_HEADER = ("Notes", "Tracked in", "Status")
 EMPTY_INDEX = "# Local tasks\n\n| Notes | Tracked in | Status |\n| --- | --- | --- |\n"
@@ -65,7 +66,7 @@ def local_target(tasks: Path, reference: str) -> Path | None:
 
 
 def task_folder(reference: Path) -> Path | None:
-    """Return the task directory portion of a path relative to tasks/."""
+    """Return the task directory portion of a path relative to the planning directory."""
     parts = reference.parts
     offset = 1 if parts and parts[0] == ".finished" else 0
     if len(parts) > offset and TASK_FOLDER.match(parts[offset]):
@@ -100,7 +101,7 @@ def index_paths(index: Path, tasks: Path, diagnostics: list[Diagnostic]) -> set[
         if reference is None:
             continue
         target = local_target(tasks, reference)
-        location = f"tasks/INDEX.md:{number}"
+        location = f"{TASKS}/INDEX.md:{number}"
         if target is None:
             add_diagnostic(diagnostics, "invalid-index-path", location, f"Expected a local notes path: {reference}")
             continue
@@ -111,7 +112,7 @@ def index_paths(index: Path, tasks: Path, diagnostics: list[Diagnostic]) -> set[
         if folder is not None:
             indexed.add(folder)
     if not found_table:
-        add_diagnostic(diagnostics, "missing-index-table", "tasks/INDEX.md",
+        add_diagnostic(diagnostics, "missing-index-table", f"{TASKS}/INDEX.md",
                        "Expected an index table with Notes, Tracked in, and Status columns.")
     return indexed
 
@@ -124,8 +125,9 @@ def string_list(node, field: str, location: str, diagnostics: list[Diagnostic]) 
     return []
 
 
-def check_roadmap(roadmap: Path, tasks: Path, indexed: set[Path], diagnostics: list[Diagnostic]) -> list[RoadmapItem]:
-    path = "tasks/roadmap.yaml"
+def check_roadmap(root: Path, roadmap: Path, indexed: set[Path], diagnostics: list[Diagnostic]) -> list[RoadmapItem]:
+    tasks = roadmap.parent
+    path = roadmap.relative_to(root).as_posix()
     try:
         graph = safe_load(roadmap.read_text(encoding="utf-8"))
     except YAMLError as error:
@@ -169,7 +171,7 @@ def check_roadmap(roadmap: Path, tasks: Path, indexed: set[Path], diagnostics: l
                 continue
             target = local_target(tasks, source)
             if target is None or not target.exists():
-                workspace_target = local_target(tasks.parent, source)
+                workspace_target = local_target(root, source)
                 if workspace_target is None or not workspace_target.exists():
                     add_diagnostic(diagnostics, "missing-roadmap-source", location,
                                    f"Local source path is missing or invalid: {source}")
@@ -193,13 +195,13 @@ def check_roadmap(roadmap: Path, tasks: Path, indexed: set[Path], diagnostics: l
 
 
 def inspect_planning(root: Path) -> tuple[PlanningReport, list[RoadmapItem]]:
-    tasks = root / "tasks"
+    tasks = root / TASKS
     diagnostics: list[Diagnostic] = []
     index = tasks / "INDEX.md"
     roadmap = tasks / "roadmap.yaml"
     report: PlanningReport = {"index_present": False, "roadmap_present": False, "diagnostics": diagnostics}
     if tasks.is_symlink() or not tasks.resolve().is_relative_to(root):
-        add_diagnostic(diagnostics, "invalid-task-directory", "tasks", "Expected a workspace-local tasks directory.")
+        add_diagnostic(diagnostics, "invalid-task-directory", TASKS.as_posix(), "Expected a workspace-local tasks directory.")
         return report, []
     for file in (index, roadmap):
         if file.is_symlink() or (file.exists() and not file.is_file()):
@@ -214,8 +216,8 @@ def inspect_planning(root: Path) -> tuple[PlanningReport, list[RoadmapItem]]:
             folder = child.relative_to(tasks)
             if child.is_symlink() or not child.is_dir() or task_folder(folder) is None or folder in indexed:
                 continue
-            add_diagnostic(diagnostics, "unindexed-task", f"tasks/{folder}", "Task directory has no index entry.")
-    items = check_roadmap(roadmap, tasks, indexed, diagnostics) if report["roadmap_present"] else []
+            add_diagnostic(diagnostics, "unindexed-task", f"{TASKS}/{folder}", "Task directory has no index entry.")
+    items = check_roadmap(root, roadmap, indexed, diagnostics) if report["roadmap_present"] else []
     return report, items
 
 
@@ -241,11 +243,11 @@ def index_table_bounds(lines: list[str]) -> tuple[int, int, int]:
         and tuple(cell.strip() for cell in line.split("|")[1:4]) == INDEX_HEADER
     ]
     if len(headers) != 1:
-        raise ValueError("Expected one Notes, Tracked in, and Status table in tasks/INDEX.md.")
+        raise ValueError(f"Expected one Notes, Tracked in, and Status table in {TASKS}/INDEX.md.")
     header = headers[0]
     separator = lines[header + 1].strip() if header + 1 < len(lines) else ""
     if not re.fullmatch(r"\|(?:\s*:?-+:?\s*\|){3}", separator):
-        raise ValueError("The tasks/INDEX.md table needs a Markdown separator row.")
+        raise ValueError(f"The {TASKS}/INDEX.md table needs a Markdown separator row.")
     end = header + 2
     while end < len(lines) and lines[end].lstrip().startswith("|"):
         end += 1
@@ -269,7 +271,7 @@ def write_task(root: Path, tasks: Path, task_id: str, seed: str, repository: str
     if note.parent.exists() or note.parent.is_symlink():
         raise ValueError(f"Task already exists: {task_id}. Choose a different title.")
     if index.is_symlink() or (index.exists() and not index.is_file()):
-        raise ValueError("Expected tasks/INDEX.md to be a regular local file.")
+        raise ValueError(f"Expected {TASKS}/INDEX.md to be a regular local file.")
     original = index.read_text(encoding="utf-8", newline="") if index.is_file() else None
     row = f"| [{task_id}]({task_id}/seed.md) | | Seed |"
     updated = insert_index_row(original or "", row)
@@ -298,7 +300,7 @@ def write_task(root: Path, tasks: Path, task_id: str, seed: str, repository: str
                 ) from error
         finally:
             temporary.unlink(missing_ok=True)
-    return {"id": task_id, "note": relative_note, "index": "tasks/INDEX.md", "repository": repository}
+    return {"id": task_id, "note": relative_note, "index": index.relative_to(root).as_posix(), "repository": repository}
 
 
 def render_task_seed(root: Path, template_path: str | None, **context: str | None) -> str:
@@ -329,10 +331,10 @@ def create_task(
     created = date.today().isoformat()
     task_id = f"{created}-{slug}"
     seed = render_task_seed(root, template_path, title=title, task_id=task_id, date=created, repository=repository)
-    tasks = root / "tasks"
-    if tasks.is_symlink() or (tasks.exists() and not tasks.is_dir()):
+    tasks = root / TASKS
+    if tasks.is_symlink() or not tasks.resolve().is_relative_to(root) or (tasks.exists() and not tasks.is_dir()):
         raise ValueError("Expected a workspace-local tasks directory.")
-    tasks.mkdir(exist_ok=True)
+    tasks.mkdir(parents=True, exist_ok=True)
     with task_write_lock(tasks):
         return write_task(root, tasks, task_id, seed, repository)
 
@@ -344,7 +346,7 @@ def task_write_lock(tasks: Path):
         lock.mkdir()
     except FileExistsError as error:
         raise ValueError(
-            "Another task update holds tasks/.task-new.lock. "
+            f"Another task update holds {TASKS}/.task-new.lock. "
             "If a previous run stopped, check its seed and index before removing the stale lock."
         ) from error
     try:

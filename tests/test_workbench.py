@@ -10,12 +10,18 @@ def git(*args):
     return subprocess.run(["git", *map(str, args)], check=True, capture_output=True, text=True)
 
 
+def config_path(root):
+    path = root / ".dev/config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def test_checkout_is_repeatable_and_status_finds_parent(tmp_path, monkeypatch, capsys):
     source = tmp_path / "source"
     git("init", "--bare", source)
     root = tmp_path / "workspace"
-    root.mkdir()
-    (root / ".dev-workbench.toml").write_text(
+    manifest = config_path(root)
+    manifest.write_text(
         f'[[repositories]]\nurl = "{source}"\npath = "repos/example"\n'
     )
     monkeypatch.chdir(root)
@@ -29,7 +35,7 @@ def test_checkout_is_repeatable_and_status_finds_parent(tmp_path, monkeypatch, c
 
 
 def test_checkout_preserves_occupied_destination(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").write_text(
+    config_path(tmp_path).write_text(
         '[[repositories]]\npath = "local"\nurl = "https://example.org/a/b.git"\n'
     )
     (tmp_path / "local").mkdir()
@@ -48,7 +54,8 @@ def test_checkout_preserves_occupied_destination(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("command", [("status",), ("checkout",), ("planning", "check")])
 def test_missing_manifest_errors_use_requested_output_format(command, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    message = f"No .dev-workbench.toml found above {tmp_path}"
+    (tmp_path / ".dev-workbench.toml").touch()
+    message = f"No .dev/config.toml found above {tmp_path}"
 
     assert main([*command, "--json"]) == 1
     output = capsys.readouterr()
@@ -61,8 +68,18 @@ def test_missing_manifest_errors_use_requested_output_format(command, tmp_path, 
     assert output.err == f"dev-workbench: {message}\n"
 
 
+def test_nearest_workspace_wins(tmp_path, monkeypatch, capsys):
+    config_path(tmp_path).write_text("invalid outer config")
+    inner = tmp_path / "inner"
+    config_path(inner).touch()
+    monkeypatch.chdir(inner / ".dev")
+
+    assert main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
 def test_discovery_stop_saves_earlier_choices(tmp_path, monkeypatch):
-    manifest = tmp_path / ".dev-workbench.toml"
+    manifest = config_path(tmp_path)
     manifest.write_text('[[sources]]\nprovider = "github"\nnamespace = "example"\n')
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
@@ -80,7 +97,7 @@ def test_discovery_stop_saves_earlier_choices(tmp_path, monkeypatch):
 
 
 def test_bulk_import_requires_confirmation(tmp_path, monkeypatch):
-    manifest = tmp_path / ".dev-workbench.toml"
+    manifest = config_path(tmp_path)
     original = '[[sources]]\nprovider = "github"\nnamespace = "example"\n'
     manifest.write_text(original)
     monkeypatch.chdir(tmp_path)
@@ -93,7 +110,7 @@ def test_bulk_import_requires_confirmation(tmp_path, monkeypatch):
 
 
 def test_discovery_failure_discards_partial_results(tmp_path, monkeypatch, capsys):
-    manifest = tmp_path / ".dev-workbench.toml"
+    manifest = config_path(tmp_path)
     original = '[[sources]]\nprovider = "github"\nnamespace = "example"\n'
     manifest.write_text(original)
     monkeypatch.chdir(tmp_path)
@@ -114,7 +131,7 @@ def test_normalizes_ssh_and_https():
 
 
 def test_rejects_colliding_manifest_paths_before_checkout(tmp_path, monkeypatch):
-    (tmp_path / ".dev-workbench.toml").write_text(
+    config_path(tmp_path).write_text(
         '[[repositories]]\npath = "repos/example"\nurl = "git@example.org:repo.git"\n'
         '[[repositories]]\npath = "repos/example/nested"\nurl = "git@example.org:nested.git"\n'
     )
@@ -144,7 +161,7 @@ def test_import_existing_offers_declared_submodules_and_direct_checkouts(tmp_pat
     git("init", direct)
     git("-C", direct, "remote", "add", "origin", "git@example.org:team/direct.git")
     (direct / "untracked").write_text("keep")
-    manifest = root / ".dev-workbench.toml"
+    manifest = config_path(root)
     manifest.touch()
     prompts = []
 
@@ -170,7 +187,7 @@ def test_import_existing_offers_declared_submodules_and_direct_checkouts(tmp_pat
 
 def test_import_existing_preview_reports_candidates_existing_and_conflicts(tmp_path, monkeypatch, capsys):
     git("init", tmp_path)
-    manifest = tmp_path / ".dev-workbench.toml"
+    manifest = config_path(tmp_path)
     original = '[[repositories]]\npath = "managed"\nurl = "git@example.org:team/managed.git"\n'
     manifest.write_text(original)
     for name in ("managed", "candidate", "conflict"):
@@ -199,7 +216,7 @@ def test_import_existing_preview_reports_candidates_existing_and_conflicts(tmp_p
 def test_import_existing_applies_private_decisions_and_removes_file(tmp_path, monkeypatch, capsys):
     from dev_workbench.workspace import save_manifest
 
-    manifest = tmp_path / ".dev-workbench.toml"
+    manifest = config_path(tmp_path)
     manifest.touch()
     for name in ("accept", "skip", "stop"):
         repo = tmp_path / name
@@ -231,7 +248,7 @@ def test_import_existing_applies_private_decisions_and_removes_file(tmp_path, mo
 
 
 def test_discovery_preview_is_read_only_and_reports_missing(tmp_path, monkeypatch, capsys):
-    manifest = tmp_path / ".dev-workbench.toml"
+    manifest = config_path(tmp_path)
     original = (
         '[[sources]]\nprovider = "github"\nnamespace = "example"\n'
         '[[repositories]]\npath = "old"\nurl = "git@github.com:example/old.git"\nsource = "example"\n'
@@ -252,7 +269,7 @@ def test_discovery_preview_is_read_only_and_reports_missing(tmp_path, monkeypatc
 def test_discover_json_routes_credential_prompts_to_stderr(tmp_path, monkeypatch, capsys):
     from dev_workbench.providers import credential
 
-    manifest = tmp_path / ".dev-workbench.toml"
+    manifest = config_path(tmp_path)
     manifest.write_text('[[sources]]\nprovider = "gitlab"\nnamespace = "example"\n')
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)

@@ -1,11 +1,19 @@
 import json
 
+import pytest
+
 from dev_workbench.cli import main
 
 
+@pytest.fixture(autouse=True)
+def workspace_config(tmp_path):
+    config = tmp_path / ".dev/config.toml"
+    config.parent.mkdir()
+    config.touch()
+
+
 def test_planning_check_supports_both_index_forms(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
-    tasks = tmp_path / "tasks"
+    tasks = tmp_path / ".dev/tasks"
     first = tasks / "2026-11-25-first"
     second = tasks / ".finished/2026-11-25-second"
     first.mkdir(parents=True)
@@ -32,8 +40,7 @@ def test_planning_check_supports_both_index_forms(tmp_path, monkeypatch, capsys)
 
 
 def test_planning_check_reports_local_defects(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
-    tasks = tmp_path / "tasks"
+    tasks = tmp_path / ".dev/tasks"
     (tmp_path / "notes.md").touch()
     (tasks / "2026-11-25-unindexed").mkdir(parents=True)
     (tasks / "INDEX.md").write_text(
@@ -69,7 +76,7 @@ def test_planning_check_reports_local_defects(tmp_path, monkeypatch, capsys):
 
 
 def test_task_new_creates_first_seed_and_index(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").write_text(
+    (tmp_path / ".dev/config.toml").write_text(
         '[[repositories]]\npath = "repos/flow"\nurl = "git@example.org:flow.git"\n'
     )
     (tmp_path / "repos/flow").mkdir(parents=True)
@@ -89,8 +96,7 @@ def test_task_new_creates_first_seed_and_index(tmp_path, monkeypatch, capsys):
 
 
 def test_task_new_preserves_existing_index_and_rejects_duplicate(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
-    tasks = tmp_path / "tasks"
+    tasks = tmp_path / ".dev/tasks"
     tasks.mkdir()
     index = tasks / "INDEX.md"
     original = (
@@ -119,15 +125,13 @@ def test_task_new_preserves_existing_index_and_rejects_duplicate(tmp_path, monke
 
 
 def test_task_new_rejects_unregistered_repository(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
     monkeypatch.chdir(tmp_path)
     assert main(["task", "new", "New task", "--repo", "missing", "--json"]) == 1
     assert "accepted inventory" in json.loads(capsys.readouterr().out)["error"]
-    assert not (tmp_path / "tasks").exists()
+    assert not (tmp_path / ".dev/tasks").exists()
 
 
 def test_task_new_reports_recovery_if_index_write_fails(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
     monkeypatch.chdir(tmp_path)
 
     def fail_replace(*args):
@@ -136,14 +140,14 @@ def test_task_new_reports_recovery_if_index_write_fails(tmp_path, monkeypatch, c
     monkeypatch.setattr("os.replace", fail_replace)
     assert main(["task", "new", "Recover this task", "--json"]) == 1
     error = json.loads(capsys.readouterr().out)["error"]
-    note, = (tmp_path / "tasks").glob("*/seed.md")
+    note, = (tmp_path / ".dev/tasks").glob("*/seed.md")
     assert str(note.relative_to(tmp_path)) in error
-    assert not (tmp_path / "tasks/INDEX.md").exists()
-    assert not (tmp_path / "tasks/.task-new.lock").exists()
+    assert not (tmp_path / ".dev/tasks/INDEX.md").exists()
+    assert not (tmp_path / ".dev/tasks/.task-new.lock").exists()
 
 
 def test_task_new_renders_workspace_template(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").write_text(
+    (tmp_path / ".dev/config.toml").write_text(
         '[task]\nseed_template = "templates/task.md.jinja"\n'
     )
     templates = tmp_path / "templates"
@@ -163,16 +167,15 @@ def test_task_new_renders_workspace_template(tmp_path, monkeypatch, capsys):
 
 
 def test_task_new_invalid_template_leaves_planning_files_untouched(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").write_text('[task]\nseed_template = "seed.jinja"\n')
+    (tmp_path / ".dev/config.toml").write_text('[task]\nseed_template = "seed.jinja"\n')
     (tmp_path / "seed.jinja").write_text("{{ misspelled }}\n")
     monkeypatch.chdir(tmp_path)
     assert main(["task", "new", "Invalid template", "--json"]) == 1
     assert "misspelled" in json.loads(capsys.readouterr().out)["error"]
-    assert not (tmp_path / "tasks").exists()
+    assert not (tmp_path / ".dev/tasks").exists()
 
 
 def test_issue_draft_and_task_link_complete_local_flow(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
     monkeypatch.chdir(tmp_path)
     assert main(["task", "new", "Plan the first issue", "--json"]) == 0
     task = json.loads(capsys.readouterr().out)
@@ -209,8 +212,7 @@ def test_issue_draft_and_task_link_complete_local_flow(tmp_path, monkeypatch, ca
 
 
 def test_task_link_recovers_when_only_the_note_was_updated(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
-    tasks = tmp_path / "tasks"
+    tasks = tmp_path / ".dev/tasks"
     task_id = "2026-11-25-existing"
     note = tasks / ".finished" / task_id / "notes.md"
     note.parent.mkdir(parents=True)
@@ -230,7 +232,6 @@ def test_task_link_recovers_when_only_the_note_was_updated(tmp_path, monkeypatch
 
 
 def test_task_link_rejects_credentials_before_writing(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
     monkeypatch.chdir(tmp_path)
     assert main(["task", "new", "Safe issue link", "--json"]) == 0
     task = json.loads(capsys.readouterr().out)
@@ -246,9 +247,9 @@ def test_task_link_rejects_credentials_before_writing(tmp_path, monkeypatch, cap
 
 
 def test_roadmap_show_orders_dependencies_without_blocking_on_soft_ones(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
-    tasks = tmp_path / "tasks"
+    tasks = tmp_path / ".dev/tasks"
     tasks.mkdir()
+    (tmp_path / "workspace-design.md").touch()
     roadmap = tasks / "roadmap.yaml"
     roadmap.write_text(
         "nodes:\n"
@@ -256,6 +257,7 @@ def test_roadmap_show_orders_dependencies_without_blocking_on_soft_ones(tmp_path
         "    depends_on: [open-dependency]\n"
         "  soft-work:\n"
         "    title: Soft dependency example\n"
+        "    sources: [workspace-design.md]\n"
         "    depends_on: [completed]\n"
         "    soft_depends_on: [open-dependency]\n"
         "  future:\n"
@@ -288,8 +290,7 @@ def test_roadmap_show_orders_dependencies_without_blocking_on_soft_ones(tmp_path
 
 
 def test_roadmap_show_reuses_planning_diagnostics(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
-    tasks = tmp_path / "tasks"
+    tasks = tmp_path / ".dev/tasks"
     tasks.mkdir()
     (tasks / "roadmap.yaml").write_text(
         "nodes:\n"
@@ -308,10 +309,9 @@ def test_roadmap_show_reuses_planning_diagnostics(tmp_path, monkeypatch, capsys)
 
 
 def test_roadmap_show_handles_workspace_without_roadmap(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".dev-workbench.toml").touch()
     monkeypatch.chdir(tmp_path)
     assert main(["roadmap", "show", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "roadmap_present": False, "diagnostics": [], "items": [], "ready": [],
     }
-    assert not (tmp_path / "tasks").exists()
+    assert not (tmp_path / ".dev/tasks").exists()

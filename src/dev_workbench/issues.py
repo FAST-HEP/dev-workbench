@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .planning import (
+    TASKS,
     index_reference,
     index_table_bounds,
     local_target,
@@ -22,7 +23,7 @@ TRACKING = re.compile(r"^> Tracked in:[ \t]*([^\r\n]*)\r?$", re.MULTILINE)
 
 def indexed_task(tasks: Path, task_id: str, lines: list[str]) -> tuple[Path, int, list[str]]:
     if not TASK_ID.fullmatch(task_id) or not task_id.isprintable():
-        raise ValueError("Use the dated task ID from tasks/INDEX.md.")
+        raise ValueError(f"Use the dated task ID from {TASKS}/INDEX.md.")
     _, start, end = index_table_bounds(lines)
     matches = []
     for number in range(start, end):
@@ -54,10 +55,10 @@ def indexed_task(tasks: Path, task_id: str, lines: list[str]) -> tuple[Path, int
 
 
 def task_index(root: Path) -> Path:
-    tasks = root / "tasks"
+    tasks = root / TASKS
     index = tasks / "INDEX.md"
-    if tasks.is_symlink() or index.is_symlink() or not index.is_file():
-        raise ValueError("Expected a regular local tasks/INDEX.md.")
+    if tasks.is_symlink() or not tasks.resolve().is_relative_to(root) or index.is_symlink() or not index.is_file():
+        raise ValueError(f"Expected a regular local {TASKS}/INDEX.md.")
     return index
 
 

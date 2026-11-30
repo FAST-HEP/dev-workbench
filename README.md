@@ -48,6 +48,10 @@ pixi run dev-workbench checkout
 pixi run dev-workbench status
 ```
 
+Add `--json` to `status` or `checkout` for an array of per-repository results.
+If the command cannot produce a report, it exits with status 1 and writes a
+JSON object with an `error` field.
+
 Discovery prompts you to accept (`y`), skip (`n` or Enter), or stop and save earlier choices (`s`) at each candidate. Use `--all` for a single confirmation. Discovery updates the inventory. Checkout is a separate step that clones missing repositories using your normal Git credentials. With `--token-file`, discovery works without `gh` or `glab`.
 
 ### Inspect external repositories

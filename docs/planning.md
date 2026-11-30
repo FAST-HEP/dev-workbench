@@ -31,7 +31,7 @@ can use the package's built-in template or set a workspace-relative path in
 
 ```toml
 [task]
-seed_template = ".workbench/templates/task-seed.md.jinja"
+seed_template = ".dev/templates/task-seed.md.jinja"
 ```
 
 The template receives `title`, `task_id`, `date` (ISO format), and
@@ -39,15 +39,19 @@ The template receives `title`, `task_id`, `date` (ISO format), and
 stops creation before any planning files are written. Copier preserves edits to
 the workspace template.
 
+If an existing workspace keeps its seed under `.workbench/templates/`, move
+the seed to `.dev/templates/` and update `task.seed_template` to match.
+
 ## Dev Workbench development
 
 This repository's `.dev/tasks/AGENTS.md` points to the shared template. Update
 that template when the common workflow changes.
 
 Run `pixi run copier-refresh` to render the current working-tree template,
-including uncommitted changes. The task refreshes the rendered seed under
-`build/copier-local/`, initializes a missing local manifest and index, and
-points the manifest at the generated seed unless you selected a custom one.
+including uncommitted changes. The task refreshes the generated seed at
+`.dev/templates/task-seed.md.jinja` and initializes a missing local manifest
+and index. It points the manifest at the generated seed unless you selected
+a custom one.
 It also adds or updates starter tasks in this repository's `pixi.toml` and adds
 missing starter dependencies. It preserves local dependency versions, the
 editable package install, and entries outside the current starter. Existing

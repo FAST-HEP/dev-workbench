@@ -48,6 +48,8 @@ def test_default_guidance_and_pinned_package(rendered_workspace, template_reposi
     source, revision = template_repository
     manifest = tomllib.loads((rendered_workspace / ".dev/config.toml").read_text())
     assert manifest["workspace"]["external_dir"] == "external"
+    assert manifest["task"]["seed_template"] == ".dev/templates/task-seed.md.jinja"
+    assert (rendered_workspace / manifest["task"]["seed_template"]).is_file()
     pixi = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
     assert pixi["pypi-dependencies"]["fasthep-dev-workbench"] == {"git": source.as_uri(), "rev": revision}
 
@@ -134,7 +136,7 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     manifest = workspace / ".dev/config.toml"
     manifest.parent.mkdir(exist_ok=True)
     manifest.write_text(
-        '[task]\nseed_template = "template/.workbench/templates/task-seed.md.jinja.jinja"\n'
+        '[task]\nseed_template = "build/copier-local/previous-task-seed.md.jinja"\n'
         '[[repositories]]\npath = "flow"\nurl = "git@example.org:flow.git"\n'
     )
     local_pixi = workspace / "pixi.toml"
@@ -148,6 +150,7 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     refresh(source, workspace)
     config = tomllib.loads(manifest.read_text())
     seed = workspace / config["task"]["seed_template"]
+    assert seed == workspace / ".dev/templates/task-seed.md.jinja"
     assert config["repositories"][0]["path"] == "flow"
     assert seed.read_text() == (ROOT / "src/dev_workbench/templates/task-seed.md.jinja").read_text()
     pixi = tomllib.loads(local_pixi.read_text())
@@ -164,7 +167,7 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     index = workspace / ".dev/tasks/INDEX.md"
     index.write_text("Keep the existing index\n")
 
-    copier_seed = source / "template/.workbench/templates/task-seed.md.jinja.jinja"
+    copier_seed = source / "template/.dev/templates/task-seed.md.jinja.jinja"
     copier_seed.write_text(copier_seed.read_text().replace("# {{ title }}", "# Next: {{ title }}"))
     copier_pixi = source / "template/pixi.toml.jinja"
     copier_pixi.write_text(

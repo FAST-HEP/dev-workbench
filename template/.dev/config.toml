@@ -6,4 +6,4 @@
 external_dir = "external"
 
 [task]
-seed_template = ".workbench/templates/task-seed.md.jinja"
+seed_template = ".dev/templates/task-seed.md.jinja"

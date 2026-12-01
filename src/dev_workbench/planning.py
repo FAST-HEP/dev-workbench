@@ -618,6 +618,10 @@ def tracking_reference(value: str) -> str | None:
         return None
 
 
+def is_seed_task(record: dict) -> bool:
+    return record["state"] == "open" and (record.get("status_detail") or "").casefold() == "seed"
+
+
 def list_tasks(
     root: Path, order: TaskSort | None = None, affected_repo: str | None = None, *,
     states: tuple[str, ...] | None = None, seed_only: bool = False,
@@ -631,7 +635,7 @@ def list_tasks(
     selected_states = ("open", "in_progress") if states is None else states
     items = [yaml_task_item(task_id, record) for task_id, record in document.tasks.items()
              if record["state"] in selected_states
-             and (not seed_only or (record.get("status_detail") or "").casefold() == "seed")
+             and (not seed_only or is_seed_task(record))
              and (affected_repo is None or affected_repo in record.get("affected_repos", []))]
     return sort_tasks(items, order or TaskSort.OLDEST)
 

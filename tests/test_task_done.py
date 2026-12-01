@@ -430,6 +430,10 @@ def test_purge_retries_staged_notes_and_keeps_an_unfinished_multi_task_node(work
     assert "did not finish" in run("task", "purge", TASK, code=1)["error"]
     assert not (tasks / ".finished" / TASK).exists()
     assert (tasks / ".finished/.purging" / TASK / "seed.md").exists()
+    journal = tasks / ".purge-pending.json"
+    pending = json.loads(journal.read_text())
+    del pending[TASK]["operation"]
+    journal.write_text(json.dumps(pending))
     assert run("task", "purge", TASK, "--preview")["state"] == "resume"
     monkeypatch.setattr(task_purge, "save_task_document", save)
     confirm(monkeypatch, ["y"])
@@ -437,3 +441,73 @@ def test_purge_retries_staged_notes_and_keeps_an_unfinished_multi_task_node(work
     assert [task["id"] for task in run("task", "list", "--done")] == ["remaining"]
     assert run("planning", "check")["diagnostics"] == []
     assert run("roadmap", "show")["items"][0]["status"] == "done"
+
+
+def test_discard_can_remove_an_unlinked_seed_without_marking_it_done(workspace, monkeypatch):
+    _, tasks, note, run = workspace
+    roadmap = tasks / "roadmap.yaml"
+    original = roadmap.read_text()
+    roadmap.write_text("nodes: {}\ntasks:\n" + original.split("\ntasks:\n", 1)[1])
+    assert "open seed" in run("task", "discard", TASK, "--preview", code=1)["error"]
+    run("task", "edit", TASK, "--state", "open", "--status-detail", "Seed")
+    before = roadmap.read_bytes()
+    preview = run("task", "discard", TASK, "--preview")
+    assert preview["state"] == "ready"
+    assert preview["folder"] == f".dev/tasks/{TASK}"
+    assert roadmap.read_bytes() == before and note.exists()
+    assert not (tasks / ".finished").exists()
+    assert "requires a terminal" in run("task", "discard", TASK, code=1)["error"]
+
+    confirm(monkeypatch, [""])
+    assert run("task", "discard", TASK)["state"] == "cancelled"
+    assert roadmap.read_bytes() == before and note.exists()
+
+    confirm(monkeypatch, ["y"])
+    assert run("task", "discard", TASK)["state"] == "discarded"
+    assert not note.parent.exists()
+    assert not (tasks / ".finished" / TASK).exists()
+    assert run("task", "list", "--all") == []
+    assert run("planning", "check")["diagnostics"] == []
+
+
+def test_discard_reports_and_preserves_seed_references(workspace, monkeypatch):
+    root, _, note, run = workspace
+    run("task", "edit", TASK, "--state", "open", "--status-detail", "Seed")
+    worktree = add_worktree(run, "keep")
+    run("task", "link", TASK, FLOW)
+    (root / ".dev/config.toml").write_text('[policy.actions]\n"task.discard" = false\n')
+    preview = run("task", "discard", TASK, "--preview")
+    assert preview["state"] == "blocked"
+    assert preview["issue"] == FLOW
+    assert preview["worktree_references"] == [worktree["path"]]
+    assert preview["roadmap_nodes"] == [
+        {"id": "release", "task_link": True, "sources": []},
+        {"id": "supporting", "task_link": False, "sources": [f"{TASK}/seed.md"]},
+    ]
+    assert any("policy denies" in reason for reason in preview["blockers"])
+    confirm(monkeypatch, [])
+    assert run("task", "discard", TASK, code=1)["state"] == "blocked"
+    assert (root / worktree["path"]).is_dir() and note.exists()
+
+
+def test_discard_resume_requires_new_review_for_the_same_operation(workspace, monkeypatch):
+    _, tasks, note, run = workspace
+    roadmap = tasks / "roadmap.yaml"
+    roadmap.write_text("nodes: {}\ntasks:\n" + roadmap.read_text().split("\ntasks:\n", 1)[1])
+    run("task", "edit", TASK, "--state", "open", "--status-detail", "Seed")
+    save = task_purge.save_task_document
+
+    def fail_save(document):
+        raise OSError("simulated interruption")
+
+    monkeypatch.setattr(task_purge, "save_task_document", fail_save)
+    confirm(monkeypatch, ["y"])
+    assert "Discard did not finish" in run("task", "discard", TASK, code=1)["error"]
+    assert not note.exists() and (tasks / ".finished/.purging" / TASK / "seed.md").exists()
+    assert "Resume with 'dev task discard" in run("task", "purge", TASK, "--preview", code=1)["error"]
+    assert run("task", "discard", TASK, "--preview")["state"] == "resume"
+
+    monkeypatch.setattr(task_purge, "save_task_document", save)
+    confirm(monkeypatch, ["y"])
+    assert run("task", "discard", TASK)["state"] == "discarded"
+    assert run("task", "list", "--all") == []

@@ -101,6 +101,36 @@ def command_errors(*, json_errors=False):
         raise typer.Exit(1) from error
 
 
+def checkout_status_line(report: dict) -> str:
+    summary = f"{report['path']}: {report['state']}"
+    details = report.get("git")
+    if details is None:
+        return summary
+
+    if details["head_state"] == "detached":
+        head = "detached HEAD"
+    else:
+        head = f"branch {details['branch']}"
+    if details["head"]:
+        head += f" at {details['head'][:12]}"
+    else:
+        head += " (unborn HEAD)"
+
+    tracked = details["tracked_changes"]
+    untracked = details["untracked_files"]
+    changes = f"{tracked} tracked, {untracked} untracked"
+    upstream = details["upstream"]
+    if details["sync"] == "available":
+        sync = f"{upstream}: ahead {details['ahead']}, behind {details['behind']}"
+    elif details["sync"] == "no-upstream":
+        sync = "no upstream"
+    elif upstream:
+        sync = f"{upstream}: comparison unavailable"
+    else:
+        sync = "upstream comparison unavailable"
+    return f"{summary} | {head} | {changes} | {sync}"
+
+
 def report_inventory(action, json_output):
     with command_errors(json_errors=json_output):
         root, _, document, _ = load_workspace()
@@ -110,12 +140,12 @@ def report_inventory(action, json_output):
             can_checkout = resolve_policy(document).actions["checkout"]
             reports = [checkout(root, repository, allowed=can_checkout) for repository in repositories]
         else:
-            reports = [status(root, repository) for repository in repositories]
+            reports = [status(root, repository, details=True) for repository in repositories]
         if json_output:
             print(json.dumps(reports, indent=2))
         else:
             for report in reports:
-                print(f"{report['path']}: {report['state']}")
+                print(checkout_status_line(report))
         allowed = {"present", "missing"} if action is status else {"present"}
         if any(report["state"] not in allowed for report in reports):
             raise typer.Exit(1)
@@ -123,7 +153,7 @@ def report_inventory(action, json_output):
 
 @app.command("status")
 def status_command(json_output: JsonOutput = False):
-    """Report the state of accepted checkouts."""
+    """Report checkout state, local Git changes, and upstream comparison."""
     report_inventory(status, json_output)
 
 

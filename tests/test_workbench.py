@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 
 import pytest
@@ -27,7 +28,10 @@ def test_checkout_is_repeatable_and_status_finds_parent(tmp_path, monkeypatch, c
     monkeypatch.chdir(root)
     assert main(["checkout"]) == 0
     assert (root / "repos/example/.git").is_dir()
-    assert main(["checkout"]) == 0
+    capsys.readouterr()
+    assert main(["checkout", "--json"]) == 0
+    checkout_report = json.loads(capsys.readouterr().out)
+    assert checkout_report == [{"path": "repos/example", "url": str(source), "state": "present", "dirty": False}]
     monkeypatch.chdir(root / "repos/example")
     capsys.readouterr()
     assert main(["status", "--json"]) == 0
@@ -285,3 +289,145 @@ def test_discover_json_routes_credential_prompts_to_stderr(tmp_path, monkeypatch
     assert json.loads(output.out)["candidates"][0]["path"] == "new"
     assert "Credentials for gitlab.com" in output.err
     assert "Choose 1, 2, or 3:" in output.err
+
+
+def status_repository(root, name="repo", *, remote="https://example.invalid/team/repo.git"):
+    repository = root / name
+    git("init", "-b", "main", repository)
+    git("-C", repository, "config", "user.name", "Status Test")
+    git("-C", repository, "config", "user.email", "test@example.invalid")
+    git("-C", repository, "remote", "add", "origin", remote)
+    return repository
+
+
+def test_status_counts_changes_and_compares_local_refs(tmp_path, monkeypatch, capsys):
+    url = "https://example.invalid/team/repo.git"
+    config_path(tmp_path).write_text(f'[[repositories]]\npath = "repo"\nurl = "{url}"\n')
+    repo = status_repository(tmp_path, remote=url)
+    original_name = repo / "? original\nname"
+    original_name.write_text("A tracked file.\n")
+    tracked = repo / "tracked"
+    tracked.write_text("Original contents.\n")
+    (repo / ".gitignore").write_text("ignored\n")
+    git("-C", repo, "add", ".")
+    git("-C", repo, "commit", "-m", "base")
+    base = git("-C", repo, "rev-parse", "HEAD").stdout.strip()
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", base)
+    git("-C", repo, "branch", "--set-upstream-to=origin/main")
+    monkeypatch.chdir(repo)
+
+    def get_status():
+        assert main(["status", "--json"]) == 0
+        return json.loads(capsys.readouterr().out)[0]
+
+    clean = get_status()
+    assert clean == {
+        "path": "repo", "url": url, "state": "present", "dirty": False,
+        "git": {"head_state": "branch", "branch": "main", "head": base, "tracked_changes": 0, "untracked_files": 0,
+                "upstream": "origin/main", "sync": "available", "ahead": 0, "behind": 0},
+    }
+    git("-C", repo, "checkout", "-b", "upstream")
+    git("-C", repo, "commit", "--allow-empty", "-m", "upstream one")
+    git("-C", repo, "commit", "--allow-empty", "-m", "upstream two")
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git("-C", repo, "checkout", "main")
+    git("-C", repo, "commit", "--allow-empty", "-m", "local one")
+    git("-C", repo, "mv", "--", original_name.name, "renamed")
+    tracked.write_text("Staged edit.\n")
+    git("-C", repo, "add", "tracked")
+    tracked.write_text("Additional unstaged edit.\n")
+    (repo / "new").mkdir()
+    (repo / "new/first").write_text("First")
+    with open(os.fsencode(repo / "new") + b"/second-\xff", "wb") as stream:
+        stream.write(b"Second")
+    (repo / "ignored").write_text("Ignored")
+    git("-C", repo, "config", "status.showUntrackedFiles", "no")
+    git("-C", repo, "config", "status.renames", "false")
+    marker = tmp_path / "fsmonitor-ran"
+    hook = tmp_path / "fsmonitor"
+    # A read-only status must not start the configured filesystem monitor.
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o700)
+    git("-C", repo, "config", "core.fsmonitor", hook)
+    index = repo / ".git/index"
+    index_before = index.read_bytes(), index.stat().st_mtime_ns
+    local_ref = repo / ".git/refs/remotes/origin/main"
+    ref_before = local_ref.read_bytes(), local_ref.stat().st_mtime_ns
+
+    dirty = get_status()
+    assert dirty["dirty"]
+    assert dirty["git"]["tracked_changes"] == 2
+    assert dirty["git"]["untracked_files"] == 2
+    assert dirty["git"]["ahead"] == 1 and dirty["git"]["behind"] == 2
+    assert main(["status"]) == 0
+    output = capsys.readouterr().out
+    assert "repo: present" in output and f"branch main at {dirty['git']['head'][:12]}" in output
+    assert "2 tracked, 2 untracked" in output and "origin/main: ahead 1, behind 2" in output
+    assert not marker.exists()
+    assert (index.read_bytes(), index.stat().st_mtime_ns) == index_before
+    assert (local_ref.read_bytes(), local_ref.stat().st_mtime_ns) == ref_before
+    assert tracked.read_text() == "Additional unstaged edit.\n"
+
+
+def test_status_distinguishes_no_upstream_unavailable_and_detached(tmp_path, monkeypatch, capsys):
+    config_path(tmp_path).write_text('[[repositories]]\npath = "repo"\nurl = "https://example.invalid/team/repo.git"\n')
+    repo = status_repository(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    def details():
+        assert main(["status", "--json"]) == 0
+        return json.loads(capsys.readouterr().out)[0]["git"]
+
+    unborn = details()
+    assert unborn["branch"] == "main" and unborn["head_state"] == "unborn" and unborn["head"] is None
+    git("-C", repo, "commit", "--allow-empty", "-m", "base")
+    unconfigured = details()
+    assert unconfigured["sync"] == "no-upstream"
+    git("-C", repo, "config", "branch.main.remote", "origin")
+    git("-C", repo, "config", "branch.main.merge", "refs/heads/main")
+    missing = details()
+    assert missing["sync"] == "unavailable" and missing["upstream"] == "origin/main"
+    assert missing["ahead"] is None and missing["behind"] is None
+    assert main(["status"]) == 0
+    assert "origin/main: comparison unavailable" in capsys.readouterr().out
+
+    git("-C", repo, "config", "branch.main.remote", "undefined")
+    unavailable = details()
+    assert unavailable["sync"] == "unavailable" and unavailable["upstream"] is None
+    git("-C", repo, "checkout", "-b", "(detached)")
+    assert details()["branch"] == "(detached)"
+    git("-C", repo, "checkout", "--detach", "HEAD")
+    detached = details()
+    assert detached["head_state"] == "detached" and detached["branch"] is None
+    assert detached["sync"] == "no-upstream" and detached["head"] == unconfigured["head"]
+    assert main(["status"]) == 0
+    assert f"detached HEAD at {detached['head'][:12]}" in capsys.readouterr().out
+
+
+def test_status_preserves_inventory_error_rows_and_exit_codes(tmp_path, monkeypatch, capsys):
+    url = "https://example.invalid/team/repo.git"
+    names = ["missing", "occupied", "mismatch", "broken", "present"]
+    config_path(tmp_path).write_text("".join(f'[[repositories]]\npath = "{name}"\nurl = "{url}"\n' for name in names))
+    (tmp_path / "occupied").mkdir()
+    status_repository(tmp_path, "mismatch", remote="https://example.invalid/team/other.git")
+    broken = status_repository(tmp_path, "broken")
+    (broken / ".git/index").write_bytes(b"bad Git index")
+    status_repository(tmp_path, "present")
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["status", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    states = ["missing", "occupied", "remote-mismatch", "git-error", "present"]
+    assert report[:-1] == [{"path": name, "url": url, "state": state}
+                           for name, state in zip(names[:-1], states[:-1], strict=True)]
+    assert report[-1]["state"] == "present" and "git" in report[-1]
+    assert main(["status"]) == 1
+    output = capsys.readouterr().out
+    assert all(f"{name}: {state}" in output for name, state in zip(names, states, strict=True))
+
+    config_path(tmp_path).write_text(
+        f'[[repositories]]\npath = "missing"\nurl = "{url}"\n'
+        f'[[repositories]]\npath = "present"\nurl = "{url}"\n'
+    )
+    assert main(["status", "--json"]) == 0
+    assert [row["state"] for row in json.loads(capsys.readouterr().out)] == ["missing", "present"]

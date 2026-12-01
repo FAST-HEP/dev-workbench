@@ -55,11 +55,37 @@ pixi run dev-workbench checkout
 pixi run dev-workbench status
 ```
 
-Add `--json` to `status` or `checkout` for an array of per-repository results.
-If the command cannot produce a report, it exits with status 1 and writes a
-JSON object with an `error` field.
-
 Discovery prompts you to accept (`y`), skip (`n` or Enter), or stop and save earlier choices (`s`) at each candidate. Use `--all` for a single confirmation. Discovery updates the inventory. Checkout is a separate step that clones missing repositories using your normal Git credentials. With `--token-file`, discovery works without `gh` or `glab`.
+
+### Workspace status
+
+`dev status` shows each accepted checkout's current branch or detached HEAD,
+tracked changes, untracked files, and ahead/behind counts. Counts use the Git
+worktree and refs available locally. Status reads the workspace without
+fetching or refreshing the Git index.
+
+A staged and unstaged change to the same tracked path counts once. Git's
+porcelain rename or copy entries count once, and a reported submodule change
+counts as one tracked path in its parent. Untracked directories count by
+their untracked files, excluding ignored files.
+[Git porcelain format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+
+Add `--json` to `status` or `checkout` for an array of per-repository results.
+Each entry has `path`, `url`, and `state`. A `present` entry also has `dirty`.
+For `status`, a `present` entry includes a `git` object:
+
+- `head_state` is `branch`, `detached`, or `unborn`. `branch` is null for a
+  detached HEAD and `head` is the full commit ID or null for an unborn HEAD.
+- `tracked_changes` and `untracked_files` are integer counts.
+- `upstream` is the upstream name Git reports, or null. `sync` is
+  `available`, `no-upstream`, or `unavailable`. `ahead` and `behind` are
+  integers when available, including zero for an up-to-date branch.
+  Both are null when comparison data is unavailable or no upstream is configured.
+
+`status` exits 0 for `present` and `missing` rows and 1 if any checkout is
+`occupied`, has a `remote-mismatch`, or reports a `git-error`. Human output
+uses the same result data and exit rules. A failure that prevents a report
+exits 1 and returns an `error` object in JSON mode.
 
 ### Inspect external repositories
 

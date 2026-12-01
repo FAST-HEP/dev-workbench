@@ -29,9 +29,10 @@ extending it. Include both output modes in acceptance checks for each change.
 
 ## 1. Richer workspace status
 
-Extend `dev-workbench status` using FAST-HEP's `git-status` task
-(`scripts/dev/git-status-summary.py`) as the reference. Use the accepted
-manifest inventory, including when invoked from a child checkout.
+`dev-workbench status` uses the accepted manifest inventory, including
+when invoked from a child checkout. The Git details follow the requirements
+below, based on FAST-HEP's `git-status` task.
+[Status output and counts](../README.md#workspace-status)
 
 - Show each repository's checkout state, branch or detached HEAD, tracked
   change count, untracked count, and ahead/behind counts for its configured

@@ -404,7 +404,7 @@ def test_yaml_tasks_drive_readiness_after_edit_and_archive(tmp_path, monkeypatch
                  "--size", "S", "--priority", "high", "--milestone", "Release", "--json"]) == 0
     task = json.loads(capsys.readouterr().out)
     assert task["status"] == "Testing"
-    assert main(["task", "list", "--sort", "size", "--json"]) == 0
+    assert main(["task", "list", "--all", "--sort", "size", "--json"]) == 0
     assert [task["id"] for task in json.loads(capsys.readouterr().out)] == [task_id, "review"]
     assert main(["task", "list", "--sort", "priority", "--affected-repo", "flow", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [task]
@@ -431,7 +431,7 @@ def test_yaml_tasks_drive_readiness_after_edit_and_archive(tmp_path, monkeypatch
     assert main(["planning", "check", "--json"]) == 0
     capsys.readouterr()
     config.write_text('[policy]\npreset = "read-only"\n')
-    assert main(["task", "list", "--affected-repo", "flow", "--json"]) == 0
+    assert main(["task", "list", "--done", "--affected-repo", "flow", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)[0]["affected_repos"] == ["flow"]
     assert main(["planning", "check", "--json"]) == 1
     assert [diagnostic["code"] for diagnostic in json.loads(capsys.readouterr().out)["diagnostics"]] == [
@@ -515,7 +515,7 @@ def test_migration_reviews_tracking_and_recovers_partial_write(tmp_path, monkeyp
     assert roadmap.read_text() == saved
     assert main(["planning", "check", "--json"]) == 0
     capsys.readouterr()
-    assert main(["task", "list", "--json"]) == 0
+    assert main(["task", "list", "--all", "--json"]) == 0
     listed = json.loads(capsys.readouterr().out)
     assert listed[0]["tracked_in"] == index_url and listed[1]["note"] is None
     assert main(["roadmap", "show", "--json"]) == 0
@@ -550,3 +550,32 @@ def test_migration_cancellation_and_source_change_leave_legacy_roadmap(tmp_path,
     assert "changed during review" in json.loads(capsys.readouterr().out)["error"]
     assert roadmap.read_text() == "nodes: {}\n"
     assert "Follow up" in index.read_text()
+
+
+def test_yaml_task_filters_share_order_and_output(tmp_path, monkeypatch, capsys):
+    tasks = tmp_path / ".dev/tasks"
+    tasks.mkdir()
+    (tasks / "roadmap.yaml").write_text(
+        "nodes: {}\n"
+        "tasks:\n"
+        "  seed: {title: Seed item, state: open, status_detail: Seed, priority: high}\n"
+        "  agreed: {title: Agreed item, state: open, status_detail: Design agreed}\n"
+        "  active: {title: Active item, state: in_progress}\n"
+        "  finished: {title: Finished item, state: done, status_detail: Implemented locally}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    def listing(*options):
+        assert main(["task", "list", *options, "--json"]) == 0
+        return [entry["id"] for entry in json.loads(capsys.readouterr().out)]
+
+    assert listing() == ["active", "agreed", "seed"]
+    assert listing("--done") == ["finished"]
+    assert listing("--seed") == ["seed"]
+    assert listing("--state", "open", "--state", "done", "--sort", "priority") == ["seed", "agreed", "finished"]
+    assert listing("--all") == ["active", "agreed", "finished", "seed"]
+    assert main(["task", "list", "--seed"]) == 0
+    output = capsys.readouterr().out
+    assert "Seed item" in output and "Agreed item" not in output
+    assert main(["task", "list", "--seed", "--done", "--json"]) == 1
+    assert "Use one of" in json.loads(capsys.readouterr().out)["error"]

@@ -139,6 +139,11 @@ def test_starter_runs_with_pinned_package(rendered_workspace):
     assert preview["archive"]["state"] == "ready" and preview["cleanup"][0]["state"] == "ready"
     done = json.loads(run("--locked", "dev", "task", "done", task["id"], "--json"))
     assert done["archive"]["state"] == "archived" and done["cleanup"][0]["state"] == "skipped"
+    assert json.loads(run("--locked", "dev", "task", "list", "--json")) == []
+    archived = json.loads(run("--locked", "dev", "task", "list", "--done", "--json"))
+    assert archived[0]["id"] == task["id"] and archived[0]["state"] == "done"
+    purge = json.loads(run("--locked", "dev", "task", "purge", task["id"], "--preview", "--json"))
+    assert purge["state"] == "ready" and purge["issue"] == link["issue_url"]
     assert json.loads(run("--locked", "dev", "planning", "check", "--json"))["diagnostics"] == []
     policy = json.loads(run("--locked", "dev", "policy", "show", "--change-size", "large", "--json"))
     assert policy["worktree_required"] and policy["push"] == "human-review"

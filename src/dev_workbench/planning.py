@@ -619,16 +619,20 @@ def tracking_reference(value: str) -> str | None:
 
 
 def list_tasks(
-    root: Path, order: TaskSort | None = None, affected_repo: str | None = None,
+    root: Path, order: TaskSort | None = None, affected_repo: str | None = None, *,
+    states: tuple[str, ...] | None = None, seed_only: bool = False,
 ) -> list[TaskListItem]:
     document = task_document(root)
     if document is None:
-        if order is not None or affected_repo is not None:
-            raise ValueError("Task sorting and repository filtering require the YAML planning format.")
+        if order is not None or affected_repo is not None or states is not None or seed_only:
+            raise ValueError("Task filters and sorting require the YAML planning format.")
         index = task_index(root, allow_missing=True)
         return [item for item, _ in legacy_task_rows(root, read_local_text(index))]
+    selected_states = ("open", "in_progress") if states is None else states
     items = [yaml_task_item(task_id, record) for task_id, record in document.tasks.items()
-             if affected_repo is None or affected_repo in record.get("affected_repos", [])]
+             if record["state"] in selected_states
+             and (not seed_only or (record.get("status_detail") or "").casefold() == "seed")
+             and (affected_repo is None or affected_repo in record.get("affected_repos", []))]
     return sort_tasks(items, order or TaskSort.OLDEST)
 
 

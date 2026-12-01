@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from github import GithubException
 
-from dev_workbench import issue_cleanup, task_archive
+from dev_workbench import issue_cleanup, task_archive, task_purge
 from dev_workbench.cli import main
 from dev_workbench.planning import read_local_text
 
@@ -73,7 +73,7 @@ def test_task_done_previews_locally_and_updates_plan(workspace):
     destination = root / result["archive"]["note"]
     assert destination == tasks / ".finished" / TASK / "seed.md"
     assert not note.exists() and destination.read_text() == "# Release\n"
-    [task] = run("task", "list")
+    [task] = run("task", "list", "--done")
     assert task["id"] == TASK and task["state"] == "done" and task["status"] == "Done"
     assert task["note"] == result["archive"]["note"]
     assert run("planning", "check")["diagnostics"] == []
@@ -225,7 +225,7 @@ def test_issue_cleanup_preview_decline_and_confirm(workspace, monkeypatch, state
     assert FLOW in prompts[0]
     assert calls[0] == ("credential", "github", "github.com")
     assert len(calls) == (1 if state == "closed" else 2)
-    assert run("task", "list")[0]["tracked_in"] == FLOW
+    assert run("task", "list", "--done")[0]["tracked_in"] == FLOW
 
 
 def test_issue_cleanup_handles_unavailable_credential(workspace, monkeypatch):
@@ -350,3 +350,90 @@ def test_gitlab_cleanup_requires_a_configured_host(workspace, monkeypatch):
     result = run("task", "done", TASK, "--token-file", str(token_path))
     assert result["cleanup"][0]["state"] == "closed"
     assert calls == ["closed"]
+
+
+def test_purge_waits_for_completed_nodes_and_retains_their_readiness(workspace, monkeypatch):
+    root, tasks, note, run = workspace
+    worktree = add_worktree(run, "retained")
+    run("task", "link", TASK, FLOW)
+    run("task", "done", TASK)
+    destination = tasks / ".finished" / TASK / "seed.md"
+    roadmap = tasks / "roadmap.yaml"
+    assert not note.exists() and destination.exists()
+    preview = run("task", "purge", TASK, "--preview")
+    assert preview["state"] == "blocked"
+    assert "supporting" in preview["blockers"][0]
+    assert run("task", "purge", TASK, code=1)["state"] == "blocked"
+
+    yaml = roadmap.read_text().replace("  supporting:\n", "  supporting:\n    status: done\n")
+    yaml = yaml.replace("  release:\n", "  downstream:\n    depends_on: [release, supporting]\n  release:\n")
+    roadmap.write_text(yaml)
+    before = run("roadmap", "show")
+    preview = run("task", "purge", TASK, "--preview")
+    assert preview["state"] == "ready"
+    assert preview["issue"] == FLOW
+    assert preview["detach_worktrees"] == [worktree["path"]]
+    assert [node["id"] for node in preview["roadmap_nodes"]] == ["release", "supporting"]
+    assert destination.exists() and roadmap.read_text() == yaml
+    assert run("task", "purge", TASK, code=1)["error"].startswith("Purge confirmation requires a terminal.")
+
+    confirm(monkeypatch, [""])
+    assert run("task", "purge", TASK)["state"] == "cancelled"
+    assert destination.exists() and roadmap.read_text() == yaml
+    confirm(monkeypatch, ["y"])
+    assert run("task", "purge", TASK)["state"] == "purged"
+    assert not destination.parent.exists()
+    assert run("task", "list", "--all") == []
+    assert run("roadmap", "show") == before
+    assert run("planning", "check")["diagnostics"] == []
+    assert (root / worktree["path"]).is_dir()
+    assert "feat/retained" in git(root, "branch")
+    assert TASK not in (tasks / "current.yml").read_text()
+
+
+def test_purge_keeps_task_if_archive_changes_during_review(workspace, monkeypatch):
+    _, tasks, _, run = workspace
+    roadmap = tasks / "roadmap.yaml"
+    roadmap.write_text(roadmap.read_text().replace("  supporting:\n", "  supporting:\n    status: done\n"))
+    run("task", "done", TASK)
+    note = tasks / ".finished" / TASK / "seed.md"
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+
+    def change_archive(*args):
+        note.write_text("A new note after review.\n")
+        return "y"
+
+    monkeypatch.setattr("dev_workbench.cli.ask", change_archive)
+    assert "changed" in run("task", "purge", TASK, code=1)["error"]
+    assert note.read_text() == "A new note after review.\n"
+    assert run("task", "list", "--done")[0]["id"] == TASK
+    assert not (tasks / ".purge-pending.json").exists()
+
+
+def test_purge_retries_staged_notes_and_keeps_an_unfinished_multi_task_node(workspace, monkeypatch):
+    _, tasks, _, run = workspace
+    roadmap = tasks / "roadmap.yaml"
+    graph = roadmap.read_text().replace("  supporting:\n", "  supporting:\n    status: done\n")
+    graph = graph.replace(f"tasks: [{TASK}]", f"tasks: [{TASK}, remaining]")
+    roadmap.write_text(graph + "  remaining: {title: Remaining, state: open}\n")
+    run("task", "done", TASK)
+    assert run("task", "purge", TASK, "--preview")["state"] == "blocked"
+    run("task", "edit", "remaining", "--state", "done")
+
+    save = task_purge.save_task_document
+
+    def fail_save(document):
+        raise OSError("simulated interruption")
+
+    monkeypatch.setattr(task_purge, "save_task_document", fail_save)
+    confirm(monkeypatch, ["y"])
+    assert "did not finish" in run("task", "purge", TASK, code=1)["error"]
+    assert not (tasks / ".finished" / TASK).exists()
+    assert (tasks / ".finished/.purging" / TASK / "seed.md").exists()
+    assert run("task", "purge", TASK, "--preview")["state"] == "resume"
+    monkeypatch.setattr(task_purge, "save_task_document", save)
+    confirm(monkeypatch, ["y"])
+    assert run("task", "purge", TASK)["state"] == "purged"
+    assert [task["id"] for task in run("task", "list", "--done")] == ["remaining"]
+    assert run("planning", "check")["diagnostics"] == []
+    assert run("roadmap", "show")["items"][0]["status"] == "done"

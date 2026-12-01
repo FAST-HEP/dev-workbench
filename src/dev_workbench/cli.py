@@ -19,6 +19,7 @@ from tomlkit.items import Table
 from .imports import ask, review_import
 from .issues import draft_issue, link_task
 from .planning import (
+    TASK_STATES,
     TaskSort,
     check_planning,
     create_task,
@@ -32,6 +33,7 @@ from .policy import ChangeSize, resolve_policy
 from .providers import discover
 from .task_completion import complete_task, completion_failed
 from .task_git import add_task_worktree
+from .task_purge import purge_task
 from .workspace import (
     checkout,
     existing_repositories,
@@ -306,12 +308,27 @@ def roadmap_show(json_output: JsonOutput = False):
 def task_list(
     order: Annotated[TaskSort | None, typer.Option("--sort", help="Sort YAML tasks. Default: oldest.")] = None,
     affected_repo: Annotated[str | None, typer.Option("--affected-repo", help="Filter by affected repository path.")] = None,
+    done: Annotated[bool, typer.Option("--done", help="Show completed tasks, including archives.")] = False,
+    seed: Annotated[bool, typer.Option("--seed", help="Show open tasks still labelled Seed.")] = False,
+    all_tasks: Annotated[bool, typer.Option("--all", help="Show all lifecycle states.")] = False,
+    state: Annotated[list[str] | None, typer.Option("--state", help="Select open, in_progress, or done. Repeat to combine.")] = None,
     json_output: JsonOutput = False,
 ):
-    """List tasks from the workspace planning data."""
+    """List unfinished tasks by default or select a lifecycle filter."""
     with command_errors(json_errors=json_output):
         root, _ = resolve_workspace(Path.cwd())
-        tasks = list_tasks(root, order, affected_repo)
+        if sum((done, seed, all_tasks, bool(state))) > 1:
+            raise ValueError("Use one of --done, --seed, --all, or repeatable --state.")
+        if state and any(value not in TASK_STATES for value in state):
+            raise ValueError("--state accepts open, in_progress, or done.")
+        states = tuple(state) if state else None
+        if done:
+            states = ("done",)
+        elif seed:
+            states = ("open",)
+        elif all_tasks:
+            states = TASK_STATES
+        tasks = list_tasks(root, order, affected_repo, states=states, seed_only=seed)
         if json_output:
             print(json.dumps(tasks, indent=2))
         elif not tasks:
@@ -485,6 +502,47 @@ def task_done(
                 if entry.get("reason"):
                     print(f"  {entry['reason']}")
         if completion_failed(report):
+            raise typer.Exit(1)
+
+
+def print_purge(report: dict, *, err: bool = False) -> None:
+    state = report["state"]
+    typer.echo(f"Purge {report['id']} [{state}]", err=err)
+    if report["folder"]:
+        typer.echo(f"  Archive {report['folder']} ({report['entries']} entries)", err=err)
+    if report["issue"]:
+        typer.echo(f"  Permanent issue record: {report['issue']}", err=err)
+    elif report["delete_task_record"]:
+        typer.echo("  No linked issue. Purge removes the last task record.", err=err)
+    for node in report["roadmap_nodes"]:
+        typer.echo(f"  Keep completed roadmap node {node['id']}", err=err)
+        for source in node["removed_sources"]:
+            typer.echo(f"    Remove local source {source}", err=err)
+        if node["detached_tasks"]:
+            ids = ", ".join(node["detached_tasks"])
+            typer.echo(f"    Detach task links {ids}", err=err)
+    for path in report["detach_worktrees"]:
+        typer.echo(f"  Detach the task association for {path}", err=err)
+    for reason in report["blockers"]:
+        typer.echo(f"  {reason}", err=err)
+
+
+@task_app.command("purge")
+def task_purge(
+    task_id: str,
+    preview: Annotated[bool, typer.Option("--preview", help="Show what would be permanently removed.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Permanently remove an archived task after interactive review."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        report = purge_task(root, document, task_id, preview=preview, interactive=sys.stdin.isatty(),
+                            show=lambda result: print_purge(result, err=True), prompt=lambda message: ask(message, True))
+        if json_output:
+            print(json.dumps(report, indent=2))
+        else:
+            print_purge(report)
+        if not preview and report["state"] == "blocked":
             raise typer.Exit(1)
 
 

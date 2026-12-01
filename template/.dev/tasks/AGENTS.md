@@ -17,8 +17,10 @@ owning repository's issue. Keep durable designs in the relevant repository.
 - Run `dev task new "Describe the work"` to create the seed and task record.
   Use `--repo <path>` for the owning repository and repeat
   `--affected-repo <path>` for affected repositories from the inventory.
-- Use `dev task list` to find the stable ID. Tasks list oldest first by
-  default. Use `--sort` for other orders and `--affected-repo` to filter.
+- Use `dev task list` to find unfinished tasks and their stable IDs.
+  Use `--done` for completed tasks, `--seed` for open task seeds, and
+  `--all` for all tasks. Use `--sort` for other orders and
+  `--affected-repo` to filter.
 - Run `dev task edit <id>` to set lifecycle state, status detail, metrics, or
   affected repositories. See `dev task edit --help` for clearing fields.
 - Run `dev issue draft <id>` to review the note before filing an issue. Start
@@ -38,6 +40,11 @@ owning repository's issue. Keep durable designs in the relevant repository.
   or issue cleanup. Keep declined items for manual follow-up.
 - If an archive was interrupted, preview and rerun it before editing paths.
   It resumes the recorded move. Run `dev planning check` after completion.
+
+- Review `dev task purge <id> --preview` before permanently removing an
+  archived task with `dev task purge <id>`. Keep records used by unfinished
+  roadmap nodes until those nodes complete. The tracking issue, when
+  present, is the permanent record.
 
 ## Check the plan
 

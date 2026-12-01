@@ -96,8 +96,12 @@ go to stderr.
 - `dev task new "Describe the work"` creates a seed and records it in YAML.
   Use `--repo <path>` and repeatable `--affected-repo <path>` with inventory
   paths. JSON returns `id`, `note`, `index`, and `repository`.
-- `dev task list` defaults to oldest creation date first. Use
-  `--sort oldest|newest|priority|milestone|size`. Priority is highest first,
+- `dev task list` shows `open` and `in_progress` tasks by default, oldest
+  creation date first. Use `--done` for completed tasks, `--seed` for open
+  tasks labelled `Seed`, `--all` for every lifecycle state, or repeat
+  `--state <state>` to select explicit states. Choose one of these filter
+  forms. Scripts that need completed and active tasks together can use
+  `--all`. Use `--sort oldest|newest|priority|milestone|size`. Priority is highest first,
   milestone alphabetical, and size smallest first. Unassigned values come
   last. Metric ties use oldest-first order, with ID breaking date ties.
   `--affected-repo <path>` filters before sorting. JSON returns an array
@@ -172,6 +176,29 @@ Branch entries include `integration_ref`, `integration_commit`, and
 candidates. A completed local archive with declined or unavailable cleanup
 exits 0. A failed archive or attempted cleanup exits 1. An archive remains
 complete if cleanup fails. Prompts and credential selection go to stderr.
+
+## Purge an archived task
+
+Run `dev task purge <id> --preview` to inspect permanent removal of an
+archived task's folder and YAML record. A done task without notes has only
+its YAML record to remove. Preview identifies the linked issue, when
+present, and shows any archived sources or task links to detach. The issue
+remains the permanent record. Purging a task without an issue removes its
+last task record.
+
+If an unfinished roadmap node still uses the task or its notes, keep the
+archive until the node is complete. Purge preserves completed roadmap
+nodes and their dependencies. A completed node that loses its task links
+keeps its own `done` status. Any recorded task-worktree associations are
+detached while the worktrees and branches stay in the Git registry.
+
+Run `dev task purge <id>` in a terminal and confirm the reviewed plan.
+Purge regenerates `INDEX.md`. When a run is interrupted, preview and
+confirm again to resume. JSON reports `id`, `state`, `folder`, `entries`,
+`issue`, `delete_task_record`, `roadmap_nodes`, `detach_worktrees`, and
+`blockers`. Preview and cancellation exit 0. A blocked apply exits 1,
+as do failures, which report an `error` field if the plan cannot complete.
+Prompts and the interactive review go to stderr.
 
 ## Customize task seeds
 

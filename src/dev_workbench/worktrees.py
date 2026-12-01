@@ -4,7 +4,8 @@ import json
 import os
 import tempfile
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -198,18 +199,31 @@ def plan_worktree(root: Path, document: Mapping, repository: str, branch: str, b
     return WorktreePlan(repository, branch, revision.stdout.strip(), path, directory, source, conflicts)
 
 
-def add_worktree(root: Path, document: Mapping, repository: str, branch: str, base: str, name: str | None, *, preview: bool) -> dict:
-    plan = plan_worktree(root, document, repository, branch, base, name)
-    if preview or plan.conflicts:
-        return plan.report("preview" if preview else "add")
-
-    plan.directory.mkdir(parents=True, exist_ok=True)
-    lock = plan.directory / LOCK
+@contextmanager
+def registry_lock(root: Path, directory: Path):
+    lock = directory / LOCK
     try:
         lock.mkdir()
     except FileExistsError as error:
-        raise ValueError(f"Another worktree add holds {lock.relative_to(root)}. Inspect worktree list before clearing a stale lock.") from error
+        raise ValueError(f"Another worktree update holds {lock.relative_to(root)}. Inspect worktree list before clearing a stale lock.") from error
     try:
+        yield
+    finally:
+        lock.rmdir()
+
+
+def add_worktree(
+    root: Path, document: Mapping, repository: str, branch: str, base: str, name: str | None, *,
+    preview: bool, before_add: Callable[[WorktreePlan], None] | None = None,
+) -> dict:
+    plan = plan_worktree(root, document, repository, branch, base, name)
+    if preview or plan.conflicts:
+        if before_add is not None and not plan.conflicts:
+            before_add(plan)
+        return plan.report("preview" if preview else "add")
+
+    plan.directory.mkdir(parents=True, exist_ok=True)
+    with registry_lock(root, plan.directory):
         current = tomllib.loads((root / CONFIG).read_text(encoding="utf-8"))
         updated = plan_worktree(root, current, repository, branch, base, name)
         report = updated.report("add")
@@ -219,6 +233,8 @@ def add_worktree(root: Path, document: Mapping, repository: str, branch: str, ba
         if report["conflicts"]:
             return report
 
+        if before_add is not None:
+            before_add(updated)
         records = read_registry(root, plan.directory)
         record: Record = {"repository": repository, "branch": branch, "base": plan.base, "state": "pending"}
         records[plan.path] = record
@@ -240,8 +256,6 @@ def add_worktree(root: Path, document: Mapping, repository: str, branch: str, ba
         report["path_exists"] = destination.exists() or destination.is_symlink()
         report["state"] = "failed" if "error" in report else "created"
         return report
-    finally:
-        lock.rmdir()
 
 
 def list_worktrees(root: Path, document: Mapping) -> list[dict]:

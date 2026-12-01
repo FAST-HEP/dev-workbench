@@ -30,6 +30,8 @@ from .planning import (
 from .planning_migration import migrate_planning
 from .policy import ChangeSize, resolve_policy
 from .providers import discover
+from .task_completion import complete_task, completion_failed
+from .task_git import add_task_worktree
 from .workspace import (
     checkout,
     existing_repositories,
@@ -444,6 +446,48 @@ def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
             print(f"{task_id} is already linked to {result['issue_url']}.")
 
 
+@task_app.command("done")
+def task_done(
+    task_id: str,
+    preview: Annotated[bool, typer.Option("--preview", help="Show archive and cleanup actions without changing state.")] = False,
+    token_file: Annotated[Path | None, typer.Option("--token-file", help="Read this credential after issue confirmation.")] = None,
+    auth: Annotated[Auth | None, typer.Option("--auth", help="Select a credential after issue confirmation.")] = None,
+    json_output: JsonOutput = False,
+):
+    """Archive a task and review optional local Git and issue cleanup."""
+    with command_errors(json_errors=json_output):
+        if token_file is not None and auth is not None:
+            raise ValueError("--token-file and --auth are mutually exclusive.")
+        root, _, document, _ = load_workspace()
+        def prompt(message: str) -> str:
+            return ask(message, True)
+
+        credentials = SimpleNamespace(token_file=token_file, auth=auth, prompt=prompt, output=sys.stderr)
+        report = complete_task(root, document, task_id, preview=preview, interactive=sys.stdin.isatty(),
+                               prompt=prompt, credentials=credentials)
+        if json_output:
+            print(json.dumps(report, indent=2))
+        else:
+            archive = report["archive"]
+            archive_state = archive["state"].replace("_", " ")
+            print(f"Archive {task_id} [{archive_state}]")
+            if archive.get("source"):
+                print(f"  {archive['source']} → {archive['destination']}")
+            if archive.get("reason"):
+                print(f"  {archive['reason']}")
+            for entry in report["cleanup"]:
+                label = entry.get("issue", entry.get("path", ""))
+                state = entry["state"].replace("_", " ")
+                print(f"{entry['action']} {label} [{state}]")
+                if entry.get("integration_ref"):
+                    integration = entry.get("integration_commit") or "unavailable"
+                    print(f"  {entry['integration_ref']} at {integration}, branch tip {entry.get('branch_commit')}")
+                if entry.get("reason"):
+                    print(f"  {entry['reason']}")
+        if completion_failed(report):
+            raise typer.Exit(1)
+
+
 @policy_app.command("show")
 def policy_show(
     change_size: Annotated[ChangeSize | None, typer.Option("--change-size")] = None,
@@ -471,17 +515,27 @@ def worktree_add(
     repo: Annotated[str, typer.Option("--repo", help="Inventory path, or . for the workspace repository.")],
     base: Annotated[str, typer.Option("--base", help="Local branch, tag, or commit.")] = "HEAD",
     name: Annotated[str | None, typer.Option("--name", help="Override the derived directory name.")] = None,
+    task: Annotated[str | None, typer.Option("--task", help="Associate this worktree with a task ID.")] = None,
+    integration_ref: Annotated[str | None, typer.Option("--integration-ref", help="Local ref used to verify branch cleanup.")] = None,
     preview: Annotated[bool, typer.Option("--preview", help="Show the plan without changing files or refs.")] = False,
     json_output: JsonOutput = False,
 ):
     """Create a new branch and worktree in the workspace."""
     with command_errors(json_errors=json_output):
         root, _, document, _ = load_workspace()
-        report = add_worktree(root, document, repo, branch, base, name, preview=preview)
+        if task is None:
+            if integration_ref is not None:
+                raise ValueError("--integration-ref requires --task.")
+            report = add_worktree(root, document, repo, branch, base, name, preview=preview)
+        else:
+            report = add_task_worktree(root, document, repo, branch, base, name, task, integration_ref, preview=preview)
         if json_output:
             print(json.dumps(report, indent=2))
         else:
             print(f"{report['state']}: {report['repository']} / {report['branch']} from {report['base']} at {report['path']}")
+            if task is not None:
+                integration = report["integration_ref"] or "unset"
+                print(f"  Task {task}, integration ref {integration}")
             for conflict in report["conflicts"]:
                 print(f"  {conflict}")
             if "error" in report:

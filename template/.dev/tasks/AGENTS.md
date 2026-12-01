@@ -29,6 +29,16 @@ owning repository's issue. Keep durable designs in the relevant repository.
 - Use the stable task ID in roadmap links. If a task note moves, update its
   workspace-relative path in the task record and keep the ID.
 
+## Complete a task
+
+- Associate worktrees with `dev worktree add --task <id>` and record the
+  intended integration target with `--integration-ref <ref>`.
+- Review `dev task done <id> --preview` before running `dev task done <id>`.
+  The command archives the task and separately confirms any optional Git
+  or issue cleanup. Keep declined items for manual follow-up.
+- If an archive was interrupted, preview and rerun it before editing paths.
+  It resumes the recorded move. Run `dev planning check` after completion.
+
 ## Check the plan
 
 - Run `dev planning check` after changing the YAML or moving a note. If it

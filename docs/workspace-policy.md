@@ -31,11 +31,13 @@ default directory in the starter. Add your own ignore rule for a custom path.
 | `edit`, `test`, `git.add`, `git.commit` | Reported for the agent runtime to enforce |
 | `checkout` | Cloning missing repositories through `dev checkout` |
 | `inventory.import` | Applying `dev discover` and `dev import-existing` |
-| `task.new`, `task.link` | Creating task notes and linking tracking issues |
+| `task.new`, `task.link`, `task.edit` | Creating tasks, linking issues, and editing task metadata |
+| `planning.migrate` | Applying a reviewed planning migration or recovery |
+| `planning.render-index` | Explicitly regenerating the Markdown task index |
 | `worktree.add` | Creating a local branch and worktree |
 
 Pushing is always a human review step. It has no override. Discovery and
-import previews remain available under `read-only`. A denied missing clone in
+import previews and read-only planning commands remain available under `read-only`. A denied missing clone in
 `checkout` appears as `policy-denied` in the existing report and exits 1.
 
 Run `pixi run dev policy show --change-size small` before editing. `always`

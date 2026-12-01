@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 import tomlkit
@@ -68,8 +69,17 @@ def validate_url(url):
         ):
             raise ValueError("Use a repository URL without embedded credentials.")
 
-def git(*args, input_text: str | None = None):
-    return subprocess.run(["git", *map(str, args)], capture_output=True, text=True, input=input_text)
+def git(
+    *args, input_text: str | None = None, env: dict[str, str] | None = None, errors: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *map(str, args)], capture_output=True, text=True,
+                          input=input_text, env=env, errors=errors)
+
+
+def status_git(*args) -> subprocess.CompletedProcess[str]:
+    environment = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    return git("--no-optional-locks", "-c", "core.fsmonitor=false", *args,
+               env=environment, errors="surrogateescape")
 
 
 def resolve_submodule_url(root, url):
@@ -124,19 +134,96 @@ def existing_repositories(root):
     return list(declared.items())
 
 
-def status(root, repository):
+class GitStatus(TypedDict):
+    branch: str | None
+    head: str | None
+    head_state: str
+    tracked_changes: int
+    untracked_files: int
+    upstream: str | None
+    sync: str
+    ahead: int | None
+    behind: int | None
+
+
+def porcelain_status(output: str) -> tuple[dict[str, str], int, int] | None:
+    headers: dict[str, str] = {}
+    tracked = untracked = 0
+    # A rename or copy consumes a second NUL-delimited field for its original path.
+    fields = iter(output.split("\0"))
+    for record in fields:
+        kind, _, value = record.partition(" ")
+        if not record:
+            continue
+        if kind == "#":
+            key, _, header_value = value.partition(" ")
+            headers[key] = header_value
+        elif kind in {"1", "2", "u"}:
+            tracked += 1
+            if kind == "2" and not next(fields, None):
+                return None
+        elif kind == "?":
+            untracked += 1
+        elif kind != "!":
+            return None
+    return headers, tracked, untracked
+
+
+def git_status_details(checkout: Path) -> GitStatus | None:
+    result = status_git("-C", checkout, "status", "--porcelain=v2", "--branch", "--ahead-behind",
+                        "-z", "--untracked-files=all", "--find-renames=50%")
+    parsed = porcelain_status(result.stdout) if result.returncode == 0 else None
+    if parsed is None:
+        return None
+    headers, tracked, untracked = parsed
+    head, branch = headers.get("branch.oid"), headers.get("branch.head")
+    if not head or not branch:
+        return None
+    if branch == "(detached)":
+        # Git also permits a branch literally named "(detached)".
+        symbolic_head = status_git("-C", checkout, "symbolic-ref", "--quiet", "HEAD")
+        branch = symbolic_head.stdout.rstrip("\n").removeprefix("refs/heads/") if not symbolic_head.returncode else None
+
+    unborn = head == "(initial)"
+    head_state = "unborn" if unborn else ("detached" if branch is None else "branch")
+    upstream = headers.get("branch.upstream")
+    comparison = re.fullmatch(r"\+(\d+) -(\d+)", headers.get("branch.ab", ""))
+    ahead: int | None = None
+    behind: int | None = None
+    if comparison is not None and upstream is not None:
+        sync = "available"
+        ahead, behind = int(comparison[1]), int(comparison[2])
+    else:
+        sync = "unavailable" if upstream is not None else "no-upstream"
+        if upstream is None and branch is not None:
+            # An explicit merge config without a resolvable ref is unavailable.
+            merge = status_git("-C", checkout, "config", "--get-all", f"branch.{branch}.merge")
+            if merge.returncode != 1:
+                sync = "unavailable"
+    return {"branch": branch, "head": None if unborn else head, "head_state": head_state,
+            "tracked_changes": tracked, "untracked_files": untracked, "upstream": upstream,
+            "sync": sync, "ahead": ahead, "behind": behind}
+
+
+def status(root, repository, *, details: bool = False):
     path = repository["path"]
     url = repository["url"]
     destination = checkout_path(root, path)
     report = {"path": path, "url": url, "state": "missing"}
     if not destination.exists() and not destination.is_symlink():
         return report
-    top = git("-C", destination, "rev-parse", "--show-toplevel")
-    if top.returncode or Path(top.stdout.strip()).resolve() != destination.resolve():
+    probe = status_git if details else git
+    top = probe("-C", destination, "rev-parse", "--show-toplevel")
+    if top.returncode or Path(top.stdout.removesuffix("\n")).resolve() != destination.resolve():
         return dict(report, state="occupied")
-    remote = git("-C", destination, "remote", "get-url", "origin")
+    remote = probe("-C", destination, "remote", "get-url", "origin")
     if remote.returncode or identity(remote.stdout.strip()) != identity(url):
         return dict(report, state="remote-mismatch")
+    if details:
+        counts = git_status_details(destination)
+        if counts is None:
+            return dict(report, state="git-error")
+        return dict(report, state="present", dirty=bool(counts["tracked_changes"] or counts["untracked_files"]), git=counts)
     changes = git("--no-optional-locks", "-C", destination, "status", "--porcelain")
     if changes.returncode:
         return dict(report, state="git-error")

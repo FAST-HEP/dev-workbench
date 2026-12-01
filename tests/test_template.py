@@ -112,6 +112,7 @@ def test_starter_runs_with_pinned_package(rendered_workspace):
             ["pixi", "run", "--manifest-path", str(rendered_workspace / "pixi.toml"), *args],
             cwd=rendered_workspace,
             text=True,
+            stdin=subprocess.DEVNULL,
         )
 
     assert json.loads(run("status", "--json")) == []
@@ -134,6 +135,11 @@ def test_starter_runs_with_pinned_package(rendered_workspace):
         "https://github.com/example/project/issues/1", "--json",
     ))
     assert link["changed"]
+    preview = json.loads(run("--locked", "dev", "task", "done", task["id"], "--preview", "--json"))
+    assert preview["archive"]["state"] == "ready" and preview["cleanup"][0]["state"] == "ready"
+    done = json.loads(run("--locked", "dev", "task", "done", task["id"], "--json"))
+    assert done["archive"]["state"] == "archived" and done["cleanup"][0]["state"] == "skipped"
+    assert json.loads(run("--locked", "dev", "planning", "check", "--json"))["diagnostics"] == []
     policy = json.loads(run("--locked", "dev", "policy", "show", "--change-size", "large", "--json"))
     assert policy["worktree_required"] and policy["push"] == "human-review"
     subprocess.run(["git", "init", "-q"], cwd=rendered_workspace, check=True)

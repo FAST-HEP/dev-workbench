@@ -124,6 +124,55 @@ go to stderr.
   diagnostics exit 1. A failure that prevents a result returns an `error`
   object and exits 1.
 
+## Complete a task and review cleanup
+
+```sh
+dev worktree add --repo . --task <id> --integration-ref main feat/topic
+dev task done <id> --preview
+dev task done <id>
+```
+
+Preview reads local state and shows the archive and cleanup plan. Running
+`task done` explicitly moves the task folder to `.dev/tasks/.finished/`, keeps
+the task ID, sets its state to `done`, and regenerates the index. A task
+without a note is marked done in YAML. When a run is interrupted, preview
+again and retry the same command. Workbench can resume the recorded move.
+Inspect both folders if it reports a conflict.
+
+Cleanup uses the worktrees explicitly associated with this task and its
+primary issue. A terminal is required for cleanup, and each action requires
+its own confirmation. Without one, the local archive completes and the report
+lists actions for manual follow-up. Workbench removes clean worktrees on their
+recorded branch. It keeps worktrees with tracked, untracked, or ignored changes,
+as well as worktrees that are locked, detached, or in use. Run cleanup from
+outside the worktree you intend to remove.
+
+Branch cleanup uses the named local integration ref. Workbench shows the ref
+and both commits during review and checks again before deleting. The branch
+must be free of worktrees, and Git must prove its tip is an ancestor of the
+integration commit. Squash merges require manual follow-up when that proof
+is unavailable. Fetch a remote-tracking integration ref separately if needed.
+
+Issue cleanup supports HTTPS issue URLs on GitHub, GitLab, and hosts configured
+for those providers under `[[sources]]`. Workbench displays the exact URL
+before asking to close it. Select a credential after confirming, or supply
+`--token-file`, `--auth cli`, or `--auth prompt` for use after confirmation.
+The CLI option uses the active `gh` or `glab` credential. Workbench leaves
+issue links in the task record for follow-up. A retry reviews cleanup again.
+[GitLab CLI API reference](https://docs.gitlab.com/cli/api/)
+
+`dev task done --json` returns an object with `id`, `mode`, `archive`, and
+`cleanup`. An archive result has a `state` and can include `source`,
+`destination`, `note`, and `reason`. Archive preview shows `ready` or `resume`
+when work remains. A successful apply reports `archived` or
+`already_archived`. Cleanup entries include `action` and
+`state`, with worktree or issue details and a reason when applicable.
+Branch entries include `integration_ref`, `integration_commit`, and
+`branch_commit` when known. The cleanup array is empty when there are no
+candidates. A completed local archive with declined or unavailable cleanup
+exits 0. A failed archive or attempted cleanup exits 1. An archive remains
+complete if cleanup fails. Prompts and credential selection go to stderr.
+
 ## Customize task seeds
 
 New Copier workspaces include an editable Jinja template. Existing workspaces

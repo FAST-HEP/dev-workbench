@@ -35,6 +35,10 @@ default directory in the starter. Add your own ignore rule for a custom path.
 | `planning.migrate` | Applying a reviewed planning migration or recovery |
 | `planning.render-index` | Explicitly regenerating the Markdown task index |
 | `worktree.add` | Creating a local branch and worktree |
+| `task.done` | Archiving a local task through `dev task done` |
+| `worktree.remove` | Removing a confirmed task worktree |
+| `git.branch.delete` | Deleting a confirmed, integrated local branch |
+| `issue.close` | Closing a confirmed tracking issue |
 
 Pushing is always a human review step. It has no override. Discovery and
 import previews and read-only planning commands remain available under `read-only`. A denied missing clone in
@@ -65,12 +69,16 @@ another local ref or commit. Uncommitted source changes stay in the source
 checkout. The default directory name replaces `/` with `-`, so the example
 uses `.dev/worktrees/repos/flow/fix-import-preview`. For `--repo .`, the
 repository directory is `.workspace`. Use `--name` to choose a different name
-if a directory already exists.
+if a directory already exists. Use `--task <id>` to associate a worktree
+with an open task. Use `--integration-ref <ref>` with `--task` to record
+the branch, remote-tracking branch, or tag used to prove integration when
+reviewing cleanup. Associations are local in `.dev/tasks/current.yml`.
 
 `worktree add --json` returns `mode`, `repository`, `base` (a commit ID),
 `branch`, `path` (workspace-relative), `conflicts`, and `state`. Preview exits
 0 when it can display a plan, including a `blocked` plan, and leaves Git and
-the workspace untouched. Apply exits 0 for `created` and 1 for `blocked` or
+the workspace untouched. Task-associated plans also report `task` and
+`integration_ref`. Apply exits 0 for `created` and 1 for `blocked` or
 `failed`. A failure after starting Git includes `error`, `branch_exists`,
 `worktree_exists`, and `path_exists`, plus `git_exit_code` when available.
 Input or config errors that prevent planning produce an `error` object and
@@ -86,5 +94,5 @@ files even if the linked checkout contains its own config.
 After an interrupted creation, inspect `dev worktree list` and Git's worktree
 list before retrying. Existing branches and destinations need manual review.
 If an interrupted process left the add lock behind, clear it only after
-confirming no add is running. Workbench lists records and leaves cleanup to
-Git and the user.
+confirming no worktree update is running. Task-associated cleanup is
+reviewed through `dev task done`. Use Git for other worktrees.

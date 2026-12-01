@@ -68,8 +68,8 @@ def validate_url(url):
         ):
             raise ValueError("Use a repository URL without embedded credentials.")
 
-def git(*args):
-    return subprocess.run(["git", *map(str, args)], capture_output=True, text=True)
+def git(*args, input_text: str | None = None):
+    return subprocess.run(["git", *map(str, args)], capture_output=True, text=True, input=input_text)
 
 
 def resolve_submodule_url(root, url):

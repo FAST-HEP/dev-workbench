@@ -1,4 +1,4 @@
-"""Review and remove archived task records and their local notes."""
+"""Review and remove task records and their local notes."""
 
 import hashlib
 import json
@@ -11,9 +11,11 @@ from tempfile import NamedTemporaryFile
 
 from yaml import safe_dump  # type: ignore[import-untyped]
 
+from .issues import TRACKING
 from .planning import (
     TASKS,
     TaskDocument,
+    is_seed_task,
     linked_node_status,
     read_local_text,
     replace_local_text,
@@ -21,6 +23,7 @@ from .planning import (
     save_task_document,
     task_folder,
     task_write_lock,
+    tracking_reference,
 )
 from .policy import resolve_policy
 from .task_archive import FINISHED, local_directory, move_folder, pending_moves
@@ -70,7 +73,7 @@ def inventory(path: Path) -> tuple[list[int], int, str]:
     return [identity.st_dev, identity.st_ino], count, digest.hexdigest()
 
 
-def source_in_archive(root: Path, source: str, folder: Path) -> bool:
+def source_in_folder(root: Path, source: str, folder: Path) -> bool:
     path = Path(source)
     if path.is_absolute() or ".." in path.parts:
         return False
@@ -81,7 +84,9 @@ def source_in_archive(root: Path, source: str, folder: Path) -> bool:
     return any(candidate.is_relative_to(folder) or candidate.resolve().is_relative_to(folder) for candidate in candidates)
 
 
-def roadmap_changes(document: TaskDocument, task_id: str, folder: Path | None) -> tuple[dict, list[dict], list[str]]:
+def roadmap_changes(
+    document: TaskDocument, task_id: str, folder: Path | None, *, discard: bool,
+) -> tuple[dict, list[dict], list[str]]:
     updates = {}
     affected = []
     blockers = []
@@ -93,8 +98,12 @@ def roadmap_changes(document: TaskDocument, task_id: str, folder: Path | None) -
                for values in (links, sources)):
             raise ValueError(f"Invalid task links or sources for roadmap node {node_id}.")
         removed = [source for source in sources
-                   if folder is not None and source_in_archive(document.root, source, folder)]
+                   if folder is not None and source_in_folder(document.root, source, folder)]
         if task_id not in links and not removed:
+            continue
+        if discard:
+            affected.append({"id": node_id, "task_link": task_id in links, "sources": removed})
+            blockers.append(f"Roadmap node {node_id} uses this task or its notes.")
             continue
         if any(link not in document.tasks for link in links):
             raise ValueError(f"Roadmap node {node_id} has missing task links.")
@@ -116,30 +125,43 @@ def roadmap_changes(document: TaskDocument, task_id: str, folder: Path | None) -
     return updates, affected, blockers
 
 
-def archive_folder(root: Path, note: str | None) -> Path | None:
+def removal_folder(root: Path, note: str | None, *, discard: bool) -> Path | None:
     if note is None:
         return None
     path = Path(note)
-    if not path.is_relative_to(FINISHED) or ".." in path.parts:
-        raise ValueError("Archive the task with 'dev task done' before purging it.")
+    if not path.is_relative_to(TASKS) or ".." in path.parts:
+        raise ValueError("The note must be in the workspace planning directory.")
     folder = task_folder(path.relative_to(TASKS))
-    if folder is None or len(folder.parts) != 2:
-        raise ValueError("The task note must be in a dated archive folder.")
+    if discard:
+        if folder is None or len(folder.parts) != 1:
+            raise ValueError("Discard requires a seed in an active dated task folder.")
+    elif folder is None or len(folder.parts) != 2:
+        raise ValueError("Archive the task with 'dev task done' before purging it.")
     return root / TASKS / folder
 
 
-def plan_purge(root: Path, config: Mapping, task_id: str) -> PurgePlan:
+def plan_purge(root: Path, config: Mapping, task_id: str, *, discard: bool) -> PurgePlan:
     document = require_task_document(root)
     journal_text = read_local_text(root / JOURNAL)
     journal = json.loads(journal_text) if journal_text is not None else {}
     if not isinstance(journal, dict) or (task_id in journal and not isinstance(journal[task_id], dict)):
         raise ValueError(f"Invalid purge journal at {JOURNAL}.")
     pending = journal.get(task_id)
+    operation = "discard" if discard else "purge"
+    if pending is not None:
+        pending_operation = pending.get("operation", "purge")
+        if pending_operation not in ("purge", "discard"):
+            raise ValueError(f"Invalid removal journal at {JOURNAL}.")
+        if pending_operation != operation:
+            raise ValueError(f"Resume with 'dev task {pending_operation} {task_id}' before making another removal plan.")
     record = document.tasks.get(task_id)
     if record is None and pending is None:
         raise ValueError(f"Unknown task: {task_id}.")
-    if record is not None and record["state"] != "done":
-        raise ValueError(f"Task {task_id} must be done before it can be purged.")
+    if record is not None:
+        if discard and not is_seed_task(record):
+            raise ValueError(f"Task {task_id} must be an open seed before it can be discarded.")
+        if not discard and record["state"] != "done":
+            raise ValueError(f"Task {task_id} must be done before it can be purged.")
     if task_id in pending_moves(root)[1]:
         raise ValueError(f"Finish the recorded archive with 'dev task done {task_id}' first.")
     if record is not None:
@@ -150,45 +172,63 @@ def plan_purge(root: Path, config: Mapping, task_id: str) -> PurgePlan:
         note, issue = pending.get("note"), pending.get("issue")
     if any(value is not None and not isinstance(value, str) for value in (note, issue)):
         raise ValueError(f"Invalid purge journal at {JOURNAL}.")
-    folder = archive_folder(root, note)
+    folder = removal_folder(root, note, discard=discard)
     staged = root / STAGING / folder.name if folder is not None else None
-    if pending is not None and pending != {"note": note, "issue": issue, "identity": pending.get("identity")}:
-        raise ValueError("The task record has changed since the recorded purge.")
+    if pending is not None and (pending.get("note"), pending.get("issue")) != (note, issue):
+        raise ValueError(f"The task record has changed since the recorded {operation}.")
     files, contents, identity = 0, None, None
+    marker = None
     if folder is not None and staged is not None:
         assert note is not None
         exists, parked = local_directory(folder), local_directory(staged)
         if exists and (parked or record is None):
-            raise ValueError("An unexpected folder occupies the archive path.")
+            raise ValueError("An unexpected folder occupies the task path.")
         if pending is None and parked:
-            raise ValueError("An unrecorded folder occupies the purge staging path.")
+            raise ValueError("An unrecorded folder occupies the removal staging path.")
         if exists or parked:
-            identity, files, contents = inventory(folder if exists else staged)
-            if exists and (not (root / note).exists() or (root / note).resolve() != root / note):
-                raise ValueError("The archived note is missing or uses a symlink.")
+            location = folder if exists else staged
+            identity, files, contents = inventory(location)
+            note_path = location / (root / note).relative_to(folder)
+            if exists and (not note_path.exists() or note_path.resolve() != note_path):
+                raise ValueError("The task note is missing or uses a symlink.")
+            if discard:
+                markdown = note_path / "seed.md" if note_path.is_dir() else note_path
+                if markdown.resolve() == markdown and markdown.is_file():
+                    marker = TRACKING.search(read_local_text(markdown) or "")
         elif record is not None:
-            raise ValueError("The archived folder is missing.")
+            raise ValueError("The task folder is missing.")
         if pending is not None and identity is not None and identity != pending.get("identity"):
-            raise ValueError("The archive folder no longer matches the recorded purge.")
+            raise ValueError("The task folder no longer matches the recorded removal.")
         for other_id, other in document.tasks.items():
             if other_id == task_id or not other.get("note"):
                 continue
             other_note = root / other["note"]
             if other_note.is_relative_to(folder) or other_note.resolve().is_relative_to(folder):
-                raise ValueError(f"Another task uses the archive folder: {other_id}.")
+                raise ValueError(f"Another task uses the folder: {other_id}.")
 
-    nodes, affected, blockers = roadmap_changes(document, task_id, folder)
-    if not resolve_policy(config).actions["task.purge"]:
-        blockers.append("Workspace policy denies task.purge.")
+    nodes, affected, blockers = roadmap_changes(document, task_id, folder, discard=discard)
+    if not resolve_policy(config).actions[f"task.{operation}"]:
+        blockers.append(f"Workspace policy denies task.{operation}.")
     worktree_text, worktrees, linked = associations(root)
+    worktree_paths = sorted(path for path, link in linked.items() if link["task"] == task_id)
+    if discard:
+        if issue or marker is not None or (record is not None and record.get("tracking_detail")):
+            blockers.append("The task has an issue reference. Review the tracking link separately.")
+        if worktree_paths:
+            blockers.append("The task has recorded worktree associations.")
     report = {
         "id": task_id, "state": "blocked" if blockers else ("resume" if pending is not None else "ready"),
         "folder": folder.relative_to(root).as_posix() if folder is not None else None,
         "entries": files, "issue": issue, "delete_task_record": record is not None, "roadmap_nodes": affected,
-        "detach_worktrees": sorted(path for path, link in linked.items() if link["task"] == task_id),
+        "detach_worktrees": [] if discard else worktree_paths,
         "blockers": blockers,
     }
-    return PurgePlan(document, journal_text, journal, pending or {"note": note, "issue": issue, "identity": identity},
+    if discard:
+        report["worktree_references"] = worktree_paths
+        if marker is not None and issue is None:
+            report["issue"] = tracking_reference(marker[1].strip())
+    entry = pending or {"operation": operation, "note": note, "issue": issue, "identity": identity}
+    return PurgePlan(document, journal_text, journal, entry,
                      staged, folder, contents, nodes, worktree_text, worktrees, report)
 
 
@@ -199,6 +239,8 @@ def apply_purge(plan: PurgePlan) -> None:
         plan.journal[task_id] = plan.entry
         replace_local_text(root / JOURNAL, plan.journal_text, json.dumps(plan.journal, indent=2) + "\n")
     if plan.folder is not None and plan.staged is not None and local_directory(plan.folder):
+        if not local_directory(root / FINISHED):
+            (root / FINISHED).mkdir()
         if not local_directory(root / STAGING):
             (root / STAGING).mkdir(mode=0o700)
         move_folder(plan.folder, plan.staged)
@@ -216,7 +258,7 @@ def apply_purge(plan: PurgePlan) -> None:
     if plan.staged is not None and local_directory(plan.staged):
         identity, _, contents = inventory(plan.staged)
         if identity != plan.entry["identity"] or contents != plan.contents:
-            raise ValueError("Archive contents changed during purge. Review the remaining files before retrying.")
+            raise ValueError("Task folder contents changed during removal. Review the remaining files before retrying.")
         shutil.rmtree(plan.staged)
     del plan.journal[task_id]
     replace_local_text(root / JOURNAL, read_local_text(root / JOURNAL), json.dumps(plan.journal, indent=2) + "\n")
@@ -224,28 +266,29 @@ def apply_purge(plan: PurgePlan) -> None:
 
 def purge_task(
     root: Path, config: Mapping, task_id: str, *, preview: bool, interactive: bool,
-    show: Callable[[dict], None], prompt: Callable[[str], str],
+    show: Callable[[dict], None], prompt: Callable[[str], str], discard: bool = False,
 ) -> dict:
-    plan = plan_purge(root, config, task_id)
+    operation = "discard" if discard else "purge"
+    plan = plan_purge(root, config, task_id, discard=discard)
     if preview or plan.report["blockers"]:
         return plan.report
     if not interactive:
-        raise ValueError("Purge confirmation requires a terminal. Use --preview to inspect the plan.")
+        raise ValueError(f"{operation.capitalize()} confirmation requires a terminal. Use --preview to inspect the plan.")
     show(plan.report)
     try:
-        if prompt(f"Permanently purge task {task_id}? [y/N] ").strip().lower() != "y":
+        if prompt(f"Permanently {operation} task {task_id}? [y/N] ").strip().lower() != "y":
             return dict(plan.report, state="cancelled")
     except (EOFError, KeyboardInterrupt):
         return dict(plan.report, state="cancelled")
-    with NamedTemporaryFile(mode="w+", encoding="utf-8", prefix="dev-workbench-purge-") as decision:
+    with NamedTemporaryFile(mode="w+", encoding="utf-8", prefix=f"dev-workbench-{operation}-") as decision:
         decision.write(plan.signature())
         decision.seek(0)
         with task_write_lock(root / TASKS):
-            current = plan_purge(root, workspace_config(root), task_id)
+            current = plan_purge(root, workspace_config(root), task_id, discard=discard)
             if decision.read() != current.signature():
-                raise ValueError("The purge plan changed. Review it again before applying.")
+                raise ValueError(f"The {operation} plan changed. Review it again before applying.")
             try:
                 apply_purge(current)
             except (OSError, ValueError, KeyboardInterrupt) as error:
-                raise ValueError(f"Purge did not finish. Review and retry 'dev task purge {task_id}': {error}") from None
-    return dict(plan.report, state="purged")
+                raise ValueError(f"{operation.capitalize()} did not finish. Review and retry 'dev task {operation} {task_id}': {error}") from None
+    return dict(plan.report, state="discarded" if discard else "purged")

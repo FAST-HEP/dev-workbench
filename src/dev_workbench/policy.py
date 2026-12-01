@@ -8,7 +8,7 @@ from pathlib import Path
 DEFAULT_WORKTREE_DIR = ".dev/worktrees"
 ACTIONS = (
     "edit", "test", "git.add", "git.commit", "checkout", "inventory.import", "task.new", "task.link",
-    "task.edit", "task.done", "task.purge", "planning.migrate", "planning.render-index",
+    "task.edit", "task.done", "task.purge", "task.discard", "planning.migrate", "planning.render-index",
     "worktree.add", "worktree.remove", "git.branch.delete", "issue.close",
 )
 

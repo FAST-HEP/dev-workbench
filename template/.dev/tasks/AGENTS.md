@@ -46,6 +46,10 @@ owning repository's issue. Keep durable designs in the relevant repository.
   roadmap nodes until those nodes complete. The tracking issue, when
   present, is the permanent record.
 
+- To abandon an unlinked seed, review `dev task discard <id> --preview`
+  and confirm `dev task discard <id>`. Resolve roadmap, issue, and
+  worktree references before discarding.
+
 ## Check the plan
 
 - Run `dev planning check` after changing the YAML or moving a note. If it

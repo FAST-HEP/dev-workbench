@@ -505,16 +505,24 @@ def task_done(
             raise typer.Exit(1)
 
 
-def print_purge(report: dict, *, err: bool = False) -> None:
+def print_task_removal(report: dict, *, discard: bool, err: bool = False) -> None:
+    operation = "Discard" if discard else "Purge"
     state = report["state"]
-    typer.echo(f"Purge {report['id']} [{state}]", err=err)
+    typer.echo(f"{operation} {report['id']} [{state}]", err=err)
     if report["folder"]:
-        typer.echo(f"  Archive {report['folder']} ({report['entries']} entries)", err=err)
+        label = "Task folder" if discard else "Archive"
+        typer.echo(f"  {label} {report['folder']} ({report['entries']} entries)", err=err)
     if report["issue"]:
-        typer.echo(f"  Permanent issue record: {report['issue']}", err=err)
-    elif report["delete_task_record"]:
-        typer.echo("  No linked issue. Purge removes the last task record.", err=err)
+        label = "Linked issue" if discard else "Permanent issue record"
+        typer.echo(f"  {label}: {report['issue']}", err=err)
+    elif report["delete_task_record"] and not report["blockers"]:
+        typer.echo(f"  No linked issue. {operation} removes the last task record.", err=err)
     for node in report["roadmap_nodes"]:
+        if discard:
+            typer.echo(f"  Referenced by roadmap node {node['id']}", err=err)
+            for source in node["sources"]:
+                typer.echo(f"    Local source {source}", err=err)
+            continue
         typer.echo(f"  Keep completed roadmap node {node['id']}", err=err)
         for source in node["removed_sources"]:
             typer.echo(f"    Remove local source {source}", err=err)
@@ -523,6 +531,8 @@ def print_purge(report: dict, *, err: bool = False) -> None:
             typer.echo(f"    Detach task links {ids}", err=err)
     for path in report["detach_worktrees"]:
         typer.echo(f"  Detach the task association for {path}", err=err)
+    for path in report.get("worktree_references", []):
+        typer.echo(f"  Worktree association {path}", err=err)
     for reason in report["blockers"]:
         typer.echo(f"  {reason}", err=err)
 
@@ -534,14 +544,29 @@ def task_purge(
     json_output: JsonOutput = False,
 ):
     """Permanently remove an archived task after interactive review."""
+    task_removal_command(task_id, preview=preview, json_output=json_output, discard=False)
+
+
+@task_app.command("discard")
+def task_discard(
+    task_id: str,
+    preview: Annotated[bool, typer.Option("--preview", help="Show what would be permanently removed.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Permanently remove an unlinked open seed after interactive review."""
+    task_removal_command(task_id, preview=preview, json_output=json_output, discard=True)
+
+
+def task_removal_command(task_id: str, *, preview: bool, json_output: bool, discard: bool) -> None:
     with command_errors(json_errors=json_output):
         root, _, document, _ = load_workspace()
-        report = purge_task(root, document, task_id, preview=preview, interactive=sys.stdin.isatty(),
-                            show=lambda result: print_purge(result, err=True), prompt=lambda message: ask(message, True))
+        report = purge_task(root, document, task_id, preview=preview, interactive=sys.stdin.isatty(), discard=discard,
+                            show=lambda result: print_task_removal(result, discard=discard, err=True),
+                            prompt=lambda message: ask(message, True))
         if json_output:
             print(json.dumps(report, indent=2))
         else:
-            print_purge(report)
+            print_task_removal(report, discard=discard)
         if not preview and report["state"] == "blocked":
             raise typer.Exit(1)
 

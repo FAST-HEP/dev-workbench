@@ -177,6 +177,24 @@ candidates. A completed local archive with declined or unavailable cleanup
 exits 0. A failed archive or attempted cleanup exits 1. An archive remains
 complete if cleanup fails. Prompts and credential selection go to stderr.
 
+## Discard an unlinked seed
+
+Run `dev task discard <id> --preview` to review removal of an `open` task
+labelled `Seed`. Run `dev task discard <id>` in a terminal and confirm the
+preview to remove its local notes and YAML record in one operation. The
+task never enters the completed list or gets an archive entry. Workbench
+regenerates the index.
+
+Preview reports roadmap references, tracking issues, and worktree
+associations. Resolve those references separately before discarding.
+If interrupted, preview the remaining work and confirm another run of
+`dev task discard`.
+
+JSON uses the purge report fields below, with `worktree_references` listing
+associated paths and `roadmap_nodes` listing the referencing node IDs,
+task links, and matching `sources`. Apply reports `discarded` on success.
+Preview and cancellation exit 0. A blocked or failed apply exits 1.
+
 ## Purge an archived task
 
 Run `dev task purge <id> --preview` to inspect permanent removal of an

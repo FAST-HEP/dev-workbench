@@ -37,6 +37,7 @@ default directory in the starter. Add your own ignore rule for a custom path.
 | `worktree.add` | Creating a local branch and worktree |
 | `task.done` | Archiving a local task through `dev task done` |
 | `task.purge` | Permanently removing a reviewed, completed task and its archived notes |
+| `task.discard` | Permanently removing an unlinked open seed after review |
 | `worktree.remove` | Removing a confirmed task worktree |
 | `git.branch.delete` | Deleting a confirmed, integrated local branch |
 | `issue.close` | Closing a confirmed tracking issue |

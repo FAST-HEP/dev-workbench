@@ -115,18 +115,14 @@ when the run ends.
 ## Local planning
 
 Keep task notes and planning files local under `.dev/tasks/` and use issues to
-share work. Copier seeds a trackable `.dev/tasks/AGENTS.md` and an ignored index
-for new workspaces. Existing workspaces can use their current planning files.
+share work. `roadmap.yaml` holds the task records and roadmap dependencies.
+`INDEX.md` is generated from it.
 
-Start a local note with `pixi run dev-workbench task new "Describe the work"`.
-Run `pixi run dev task list` to see the local task index, or add `--json` for
-the task IDs, note paths, statuses, and issue links.
-Use `issue draft <task-id>` to prepare a draft for review and
-`task link <task-id> <issue-url>` after filing it.
-Run `pixi run dev-workbench planning check` to validate the local index and
-optional roadmap, or `pixi run dev-workbench roadmap show` to see ready
-work in dependency order. Add `--json` for a machine-readable report. See the
-[local planning guide](docs/planning.md) for supported file formats.
+Run `pixi run dev task new "Describe the work"` to start a task and
+`pixi run dev task list` to list tasks. Use `dev planning check` to validate
+the plan and `dev roadmap show` to see ready work. Add `--json` for structured
+output. For existing planning files, start with
+`dev planning migrate --preview`. See the [local planning guide](docs/planning.md).
 
 ## Workspace policy and worktrees
 

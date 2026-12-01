@@ -9,7 +9,7 @@ from copier import run_copy
 from tomlkit.items import InlineTable, Table
 from tomlkit.toml_document import TOMLDocument
 
-from dev_workbench.planning import TASKS
+from dev_workbench.planning import ROADMAP, TASKS, render_task_index, task_document
 from dev_workbench.workspace import CONFIG, save_manifest
 
 
@@ -119,11 +119,15 @@ def refresh(source: Path, workspace: Path) -> Path:
         rendered_guidance = (rendered / TASKS / guidance.name).read_bytes()
         if not guidance.exists() or guidance.read_bytes() != rendered_guidance:
             guidance.write_bytes(rendered_guidance)
-        try:
-            with index.open("xb") as output:
-                output.write((rendered / TASKS / "INDEX.md").read_bytes())
-        except FileExistsError:
-            pass
+        roadmap = workspace / ROADMAP
+        if not index.exists() and not index.is_symlink() and not roadmap.exists() and not roadmap.is_symlink():
+            with roadmap.open("xb") as output:
+                output.write((rendered / ROADMAP).read_bytes())
+        if not index.exists() and not index.is_symlink():
+            planning = task_document(workspace)
+            if planning is not None:
+                with index.open("x", encoding="utf-8") as output:
+                    output.write(render_task_index(planning.tasks))
         refresh_pixi(rendered / "pixi.toml", workspace / "pixi.toml")
     return seed_path
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from shutil import copy2, copytree, ignore_patterns
 
 import pytest
-from copier import run_copy
+from copier import run_copy, run_update
 
 from dev_workbench.policy import resolve_policy
 from scripts.refresh_copier import refresh
@@ -54,6 +54,7 @@ def test_default_guidance_and_pinned_package(rendered_workspace, template_reposi
     assert manifest["workspace"]["worktree_dir"] == ".dev/worktrees"
     assert manifest["task"]["seed_template"] == ".dev/templates/task-seed.md.jinja"
     assert (rendered_workspace / manifest["task"]["seed_template"]).is_file()
+    assert (rendered_workspace / ".dev/tasks/roadmap.yaml").read_text() == "nodes: {}\ntasks: {}\n"
     pixi = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
     assert pixi["pypi-dependencies"]["fasthep-dev-workbench"] == {"git": source.as_uri(), "rev": revision}
 
@@ -122,6 +123,10 @@ def test_starter_runs_with_pinned_package(rendered_workspace):
     task = json.loads(run("--locked", "dev-workbench", "task", "new", "Smoke test", "--json"))
     tasks = json.loads(run("--locked", "dev", "task", "list", "--json"))
     assert tasks[0]["id"] == task["id"] and tasks[0]["note"] == task["note"]
+    assert tasks[0]["state"] == "open"
+    edited = json.loads(run("--locked", "dev", "task", "edit", task["id"], "--size", "M", "--json"))
+    assert edited["size"] == "M"
+    assert not json.loads(run("--locked", "dev", "planning", "render-index", "--json"))["changed"]
     draft = json.loads(run("--locked", "dev-workbench", "issue", "draft", task["id"], "--json"))
     assert draft["title"] == "Smoke test"
     link = json.loads(run(
@@ -214,3 +219,48 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     refresh(source, workspace)
     assert tomllib.loads(manifest.read_text())["task"]["seed_template"] == "custom.jinja"
     assert local_pixi.read_bytes() == refreshed_pixi
+
+
+
+def test_copier_update_keeps_legacy_planning_files(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    copytree(ROOT / "template", source / "template")
+    config = (ROOT / "copier.yml").read_text()
+    roadmap = source / "template/.dev/tasks/roadmap.yaml"
+    starter = roadmap.read_bytes()
+    roadmap.unlink()
+    old_config = "\n".join(
+        line for line in config.splitlines()
+        if not line.startswith("_exclude:") and "roadmap.yaml" not in line
+    )
+    (source / "copier.yml").write_text(old_config + "\n")
+
+    def git(path, *args):
+        subprocess.run(["git", "-C", str(path), "-c", "user.name=Copier Test",
+                        "-c", "user.email=copier@example.org", *args], check=True)
+
+    def snapshot(path, title):
+        git(path, "add", ".")
+        git(path, "commit", "-qm", title, "--no-gpg-sign")
+
+    git(source, "init", "-q")
+    snapshot(source, "Old scaffold")
+    git(source, "tag", "v1.0.0")
+    workspace = tmp_path / "consumer"
+    run_copy(str(source), workspace, vcs_ref="v1.0.0", defaults=True, quiet=True,
+             data={"workspace_name": "consumer", "package_repository": source.as_uri()})
+    git(workspace, "init", "-q")
+    snapshot(workspace, "Old workspace")
+
+    index = workspace / ".dev/tasks/INDEX.md"
+    legacy_index = index.read_text() + "| Existing task | | Seed |\n"
+    index.write_text(legacy_index)
+    (source / "copier.yml").write_text(config)
+    roadmap.write_bytes(starter)
+    snapshot(source, "YAML scaffold")
+    git(source, "tag", "v2.0.0")
+
+    run_update(workspace, vcs_ref="v2.0.0", defaults=True, overwrite=True, quiet=True)
+    assert index.read_text() == legacy_index
+    assert not (workspace / ".dev/tasks/roadmap.yaml").exists()

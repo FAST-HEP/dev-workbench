@@ -1,7 +1,10 @@
 _subdirectory: template
+_exclude:
+  - "{% if _copier_operation == 'update' %}.dev/tasks/roadmap.yaml{% endif %}"
 _skip_if_exists:
   - .dev/tasks/AGENTS.md
   - .dev/tasks/INDEX.md
+  - .dev/tasks/roadmap.yaml
   - .dev/templates/task-seed.md.jinja
 
 workspace_name:

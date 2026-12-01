@@ -18,7 +18,16 @@ from tomlkit.items import Table
 
 from .imports import ask, review_import
 from .issues import draft_issue, link_task
-from .planning import check_planning, create_task, list_tasks, show_roadmap
+from .planning import (
+    TaskSort,
+    check_planning,
+    create_task,
+    edit_task,
+    list_tasks,
+    regenerate_index,
+    show_roadmap,
+)
+from .planning_migration import migrate_planning
 from .policy import ChangeSize, resolve_policy
 from .providers import discover
 from .workspace import (
@@ -32,7 +41,7 @@ from .worktrees import add_worktree, list_worktrees, resolve_workspace
 app = typer.Typer(add_completion=False, help=__doc__, pretty_exceptions_show_locals=False)
 issue_app = typer.Typer(help="Draft or inspect tracking issues", no_args_is_help=True)
 task_app = typer.Typer(help="Manage local task notes", no_args_is_help=True)
-planning_app = typer.Typer(help="Inspect local task and roadmap files", no_args_is_help=True)
+planning_app = typer.Typer(help="Manage local task and roadmap files", no_args_is_help=True)
 roadmap_app = typer.Typer(help="Inspect the workspace roadmap", no_args_is_help=True)
 policy_app = typer.Typer(help="Inspect workspace permissions", no_args_is_help=True)
 worktree_app = typer.Typer(help="Create and inspect local worktrees", no_args_is_help=True)
@@ -158,12 +167,97 @@ def import_existing_command(preview: Preview = False, json_output: JsonOutput = 
                       preview=preview, json_output=json_output)
 
 
+def accepted_repository_paths(document) -> set[str]:
+    return {repository["path"] for repository in document.get("repositories", [])}
+
+
+def affected_repository_paths(values: list[str], document) -> list[str]:
+    accepted = accepted_repository_paths(document)
+    for path in values:
+        if path not in accepted:
+            raise ValueError(f"Repository path is outside the accepted inventory: {path}")
+    return list(dict.fromkeys(values))
+
+
+def print_migration(report: dict, *, err: bool = False) -> None:
+    typer.echo(f"Planning migration: {report['state'].replace('_', ' ')}", err=err)
+    for task in report["tasks"]:
+        review = [field for field in ("id", "state", "tracking") if task[f"{field}_review"]]
+        detail = f" (review {', '.join(review)})" if review else ""
+        status = task.get("status_detail")
+        state = task["state"]
+        summary = f"{status} → {state}" if status else state
+        typer.echo(f"  {task['id']}: {task['title']} [{summary}]{detail}", err=err)
+        if task["normalized_priority"]:
+            typer.echo("    Priority: normal → medium", err=err)
+        if task["index_references"] or task["note_references"]:
+            index = ", ".join(task["index_references"]) or "none"
+            note = ", ".join(task["note_references"]) or "none"
+            typer.echo(f"    Issues from index: {index}. From note: {note}.", err=err)
+    for link in report["links"]:
+        target = link["task"] or f"keep source (choices: {', '.join(link['candidates'])})"
+        review_note = " (review manual status)" if link["manual_status_review"] else ""
+        typer.echo(f"  {link['node']} source {link['source']} → {target}{review_note}", err=err)
+    for node in report["priorities"]:
+        typer.echo(f"  {node} priority: normal → medium", err=err)
+    if report["state"] != "up_to_date":
+        for node, previous in report["before"]["statuses"].items():
+            current = report["after"]["statuses"].get(node)
+            if current is not None and current != previous:
+                typer.echo(f"  {node} status: {previous} → {current}", err=err)
+        before = ", ".join(report["before"]["ready"]) or "none"
+        after = ", ".join(report["after"]["ready"]) or "none"
+        typer.echo(f"Ready before: {before}. Ready after: {after}.", err=err)
+    for update in report["tracking_updates"]:
+        previous = ", ".join(update["before"]) or "none"
+        current = ", ".join(update["after"]) or "none"
+        typer.echo(f"  {update['note']} tracking marker: {previous} → {current}", err=err)
+    for diagnostic in report["diagnostics"] + report["after"]["diagnostics"]:
+        typer.echo(f"  {diagnostic['path']}: {diagnostic['message']}", err=err)
+    if report["projection_error"]:
+        typer.echo(report["projection_error"], err=err)
+    if report["files"]:
+        typer.echo(f"Index or note updates: {', '.join(report['files'])}", err=err)
+
+
+@planning_app.command("migrate")
+def planning_migrate(
+    preview: Annotated[bool, typer.Option("--preview", help="Show the migration without writing files.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Review migration to YAML or finish a previously interrupted migration."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        if not preview:
+            resolve_policy(document).require("planning.migrate")
+        report = migrate_planning(root, preview=preview, show=lambda report: print_migration(report, err=True),
+                                  prompt=lambda message: ask(message, True))
+        if json_output:
+            print(json.dumps(report, indent=2))
+        else:
+            print_migration(report)
+
+
+@planning_app.command("render-index")
+def planning_render_index(json_output: JsonOutput = False):
+    """Regenerate the local Markdown index from task records in YAML."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        resolve_policy(document).require("planning.render-index")
+        result = regenerate_index(root)
+        if json_output:
+            print(json.dumps(result, indent=2))
+        else:
+            verb = "Regenerated" if result["changed"] else "Already current:"
+            print(f"{verb} {result['index']}.")
+
+
 @planning_app.command("check")
 def planning_check(json_output: JsonOutput = False):
-    """Validate the local task index and optional roadmap."""
+    """Validate local task records, their index and the roadmap."""
     with command_errors(json_errors=json_output):
-        root, _ = resolve_workspace(Path.cwd())
-        report = check_planning(root)
+        root, _, document, _ = load_workspace()
+        report = check_planning(root, accepted_repository_paths(document))
         if json_output:
             print(json.dumps(report, indent=2))
         elif report["diagnostics"]:
@@ -207,22 +301,31 @@ def roadmap_show(json_output: JsonOutput = False):
 
 
 @task_app.command("list")
-def task_list(json_output: JsonOutput = False):
-    """List tasks from the workspace's local index."""
+def task_list(
+    order: Annotated[TaskSort | None, typer.Option("--sort", help="Sort YAML tasks. Default: oldest.")] = None,
+    affected_repo: Annotated[str | None, typer.Option("--affected-repo", help="Filter by affected repository path.")] = None,
+    json_output: JsonOutput = False,
+):
+    """List tasks from the workspace planning data."""
     with command_errors(json_errors=json_output):
         root, _ = resolve_workspace(Path.cwd())
-        tasks = list_tasks(root)
+        tasks = list_tasks(root, order, affected_repo)
         if json_output:
             print(json.dumps(tasks, indent=2))
         elif not tasks:
-            print("No tasks in the local index.")
+            print("No tasks found.")
         else:
             table = RichTable(box=box.HORIZONTALS, show_edge=False, show_lines=True, border_style="dim")
             table.add_column("Task", overflow="fold", max_width=60)
             table.add_column("Status", style="cyan", max_width=24)
             show_tracking = any(task["tracked_in"] for task in tasks)
+            show_repos = any(task.get("affected_repos") for task in tasks)
             if show_tracking:
                 table.add_column("Tracked in", overflow="fold", max_width=32)
+            if show_repos:
+                table.add_column("Affected repositories", overflow="fold", max_width=32)
+            if order in (TaskSort.PRIORITY, TaskSort.MILESTONE, TaskSort.SIZE):
+                table.add_column(order.value.capitalize(), overflow="fold")
             for task in tasks:
                 title = Text(task["title"])
                 if task["id"] and task["id"] != task["title"]:
@@ -230,6 +333,14 @@ def task_list(json_output: JsonOutput = False):
                 cells = [title, Text(task["status"] or "—")]
                 if show_tracking:
                     cells.append(Text(task["tracked_in"] or ""))
+                if show_repos:
+                    cells.append(Text(", ".join(task.get("affected_repos", []))))
+                if order == TaskSort.PRIORITY:
+                    cells.append(Text(task.get("priority") or ""))
+                elif order == TaskSort.MILESTONE:
+                    cells.append(Text(task.get("milestone") or ""))
+                elif order == TaskSort.SIZE:
+                    cells.append(Text(task.get("size") or ""))
                 table.add_row(*cells)
             Console().print(table)
 
@@ -238,32 +349,75 @@ def task_list(json_output: JsonOutput = False):
 def task_new(
     title: str,
     repo: Annotated[str | None, typer.Option(help="Owning repository's path in the workspace inventory.")] = None,
+    affected_repo: Annotated[list[str] | None, typer.Option("--affected-repo", help="Affected inventory path.")] = None,
     json_output: JsonOutput = False,
 ):
-    """Create a local seed and index entry."""
+    """Create a local task and its seed note."""
     with command_errors(json_errors=json_output):
         root, path, document, _ = load_workspace()
         resolve_policy(document).require("task.new")
-        if repo is not None:
-            repositories = document.get("repositories", [])
-            if not any(repository["path"] == repo for repository in repositories):
-                raise ValueError(f"Repository path is outside the accepted inventory: {repo}")
+        if repo is not None and repo not in accepted_repository_paths(document):
+            raise ValueError(f"Repository path is outside the accepted inventory: {repo}")
+        affected = affected_repository_paths(affected_repo or [], document)
         task_config = document.get("task")
         if task_config is not None and not isinstance(task_config, Table):
             raise ValueError(f"Expected a [task] table in {path.relative_to(root)}.")
         template_path = task_config.get("seed_template") if task_config is not None else None
         if template_path is not None and not isinstance(template_path, str):
             raise ValueError("task.seed_template must be a workspace-relative path.")
-        result = create_task(root, title, repo, template_path)
+        result = create_task(root, title, repo, template_path, affected)
         if json_output:
             print(json.dumps(result, indent=2))
         else:
             print(f"Created {result['note']} and updated {result['index']}.")
 
 
+class TaskEditField(StrEnum):
+    STATUS_DETAIL = "status-detail"
+    PRIORITY = "priority"
+    MILESTONE = "milestone"
+    SIZE = "size"
+    AFFECTED_REPOS = "affected-repos"
+
+
+@task_app.command("edit")
+def task_edit(
+    task_id: str,
+    state: Annotated[str | None, typer.Option(help="Lifecycle state: open, in_progress, or done.")] = None,
+    status_detail: Annotated[str | None, typer.Option(help="Display wording for the current state.")] = None,
+    priority: Annotated[str | None, typer.Option(help="Task priority: high, medium, or low.")] = None,
+    milestone: Annotated[str | None, typer.Option(help="Workspace-defined milestone.")] = None,
+    size: Annotated[str | None, typer.Option(help="Task size: S, M, L, or XL.")] = None,
+    affected_repo: Annotated[list[str] | None, typer.Option("--affected-repo", help="Replace affected inventory paths.")] = None,
+    clear: Annotated[list[TaskEditField] | None, typer.Option("--clear", help="Clear an optional field.")] = None,
+    json_output: JsonOutput = False,
+):
+    """Update task state and metadata in YAML."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        resolve_policy(document).require("task.edit")
+        changes: dict = {field: value for field, value in {
+            "state": state, "status_detail": status_detail, "priority": priority, "milestone": milestone, "size": size,
+        }.items() if value is not None}
+        if affected_repo:
+            changes["affected_repos"] = affected_repository_paths(affected_repo, document)
+        for field in dict.fromkeys(clear or []):
+            key = field.value.replace("-", "_")
+            if key in changes:
+                raise ValueError(f"Choose either a new value or --clear {field.value}.")
+            changes[key] = None
+        if not changes:
+            raise ValueError("Supply at least one task change.")
+        result = edit_task(root, task_id, changes)
+        if json_output:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"Updated {task_id} [{result['status']}].")
+
+
 @issue_app.command("draft")
 def issue_draft(task_id: str, json_output: JsonOutput = False):
-    """Render a reviewable issue draft from an indexed task note."""
+    """Render a reviewable issue draft from a task note."""
     with command_errors(json_errors=json_output):
         root, _ = resolve_workspace(Path.cwd())
         result = draft_issue(root, task_id)
@@ -277,7 +431,7 @@ def issue_draft(task_id: str, json_output: JsonOutput = False):
 
 @task_app.command("link")
 def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
-    """Record an existing issue in a task note and its index entry."""
+    """Record an existing issue on a task and its note when present."""
     with command_errors(json_errors=json_output):
         root, _, document, _ = load_workspace()
         resolve_policy(document).require("task.link")
@@ -285,7 +439,7 @@ def task_link(task_id: str, issue_url: str, json_output: JsonOutput = False):
         if json_output:
             print(json.dumps(result, indent=2))
         elif result["changed"]:
-            print(f"Linked {task_id} to {result['issue_url']} in {result['note']} and {result['index']}.")
+            print(f"Linked {task_id} to {result['issue_url']}.")
         else:
             print(f"{task_id} is already linked to {result['issue_url']}.")
 

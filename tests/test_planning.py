@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -187,13 +188,16 @@ def test_task_new_reports_recovery_if_index_write_fails(tmp_path, monkeypatch, c
     def fail_replace(*args):
         raise OSError("simulated write failure")
 
+    replace = os.replace
     monkeypatch.setattr("os.replace", fail_replace)
     assert main(["task", "new", "Recover this task", "--json"]) == 1
     error = json.loads(capsys.readouterr().out)["error"]
     note, = (tmp_path / ".dev/tasks").glob("*/seed.md")
     assert str(note.relative_to(tmp_path)) in error
     assert not (tmp_path / ".dev/tasks/INDEX.md").exists()
-    assert not (tmp_path / ".dev/tasks/.task-new.lock").exists()
+    monkeypatch.setattr("os.replace", replace)
+    assert main(["task", "new", "Recover this task", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["note"] == str(note.relative_to(tmp_path))
 
 
 def test_task_new_renders_workspace_template(tmp_path, monkeypatch, capsys):
@@ -365,3 +369,184 @@ def test_roadmap_show_handles_workspace_without_roadmap(tmp_path, monkeypatch, c
         "roadmap_present": False, "diagnostics": [], "items": [], "ready": [],
     }
     assert not (tmp_path / ".dev/tasks").exists()
+
+
+def test_yaml_tasks_drive_readiness_after_edit_and_archive(tmp_path, monkeypatch, capsys):
+    config = tmp_path / ".dev/config.toml"
+    config.write_text('[[repositories]]\npath = "flow"\nurl = "git@example.org:flow.git"\n')
+    tasks = tmp_path / ".dev/tasks"
+    tasks.mkdir()
+    roadmap = tasks / "roadmap.yaml"
+    roadmap.write_text(
+        "nodes:\n"
+        "  milestone:\n"
+        "    tasks: [review]\n"
+        "  downstream:\n"
+        "    depends_on: [milestone]\n"
+        "tasks:\n"
+        "  review:\n"
+        "    title: Standalone review\n"
+        "    state: done\n"
+        "    size: XL\n"
+        "    priority: low\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["task", "new", "Test workflows", "--affected-repo", "flow", "--json"]) == 0
+    created = json.loads(capsys.readouterr().out)
+    task_id = created["id"]
+    roadmap.write_text(roadmap.read_text().replace("- review\n", f"- review\n    - {task_id}\n"))
+    assert main(["roadmap", "show", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ready"] == []
+    assert report["items"][0]["status"] == "on_hold"
+
+    assert main(["task", "edit", task_id, "--state", "in_progress", "--status-detail", "Testing",
+                 "--size", "S", "--priority", "high", "--milestone", "Release", "--json"]) == 0
+    task = json.loads(capsys.readouterr().out)
+    assert task["status"] == "Testing"
+    assert main(["task", "list", "--sort", "size", "--json"]) == 0
+    assert [task["id"] for task in json.loads(capsys.readouterr().out)] == [task_id, "review"]
+    assert main(["task", "list", "--sort", "priority", "--affected-repo", "flow", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [task]
+    assert main(["roadmap", "show", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ready"] == ["milestone"]
+
+    assert main(["task", "edit", task_id, "--state", "done", "--clear", "size", "--json"]) == 0
+    edited = json.loads(capsys.readouterr().out)
+    assert edited["status"] == "Done" and edited["size"] is None
+    archive = tasks / ".finished" / task_id
+    archive.parent.mkdir()
+    (tmp_path / created["note"]).parent.rename(archive)
+    roadmap.write_text(roadmap.read_text().replace(created["note"], f".dev/tasks/.finished/{task_id}/seed.md"))
+    assert main(["planning", "check", "--json"]) == 1
+    assert [diagnostic["code"] for diagnostic in json.loads(capsys.readouterr().out)["diagnostics"]] == [
+        "stale-task-index",
+    ]
+    assert main(["roadmap", "show", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ready"] == ["downstream"]
+    assert main(["planning", "render-index", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["changed"]
+    index = (tasks / "INDEX.md").read_text()
+    assert f".finished/{task_id}/seed.md" in index and "Affected repositories" in index
+    assert main(["planning", "check", "--json"]) == 0
+    capsys.readouterr()
+    config.write_text('[policy]\npreset = "read-only"\n')
+    assert main(["task", "list", "--affected-repo", "flow", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["affected_repos"] == ["flow"]
+    assert main(["planning", "check", "--json"]) == 1
+    assert [diagnostic["code"] for diagnostic in json.loads(capsys.readouterr().out)["diagnostics"]] == [
+        "unknown-affected-repo",
+    ]
+    assert main(["planning", "render-index", "--json"]) == 1
+    assert "policy denies" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_migration_reviews_tracking_and_recovers_partial_write(tmp_path, monkeypatch, capsys):
+    tasks = tmp_path / ".dev/tasks"
+    task_id = "2026-11-30-implement"
+    note = tasks / task_id / "seed.md"
+    note.parent.mkdir(parents=True)
+    note_url = "https://github.com/org/project/issues/2"
+    index_url = "https://github.com/org/project/issues/1"
+    note.write_text(
+        f"# Implement\n\n> Tracked in: {note_url}\n\n"
+        "Repository: `flow`\nAffected repositories: `flow`, `cli`\nPriority: normal\nMilestone: Release\nSize: XL\n"
+    )
+    (tmp_path / ".dev/config.toml").write_text(
+        '[[repositories]]\npath = "flow"\nurl = "git@example.org:flow.git"\n'
+        '[[repositories]]\npath = "cli"\nurl = "git@example.org:cli.git"\n'
+    )
+    roadmap = tasks / "roadmap.yaml"
+    roadmap.write_text(
+        f"version: 1\nnodes:\n  milestone:\n    area: tooling\n    kind: epic\n    priority: normal\n"
+        f"    status: done\n    sources: [{task_id}, repo#3]\n"
+        "  later:\n    depends_on: [milestone]\n"
+    )
+    index = tasks / "INDEX.md"
+    index.write_text(
+        "Legacy notes\n\n| Notes | Tracked in | Status |\n| --- | --- | --- |\n"
+        f"| [Implement]({task_id}/seed.md) | [issue #1]({index_url}), repo#3 | Implemented locally |\n"
+        "| Follow up | | Seed |\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    original = (roadmap.read_bytes(), index.read_bytes(), note.read_bytes())
+    assert main(["planning", "migrate", "--preview", "--json"]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["tasks"][0]["tracking_review"]
+    assert preview["tasks"][0]["state"] == "done"
+    assert preview["tasks"][0]["normalized_priority"]
+    assert preview["tasks"][0]["affected_repos"] == ["flow", "cli"]
+    assert preview["tasks"][1]["id"] == "follow-up"
+    assert preview["links"][0]["task"] == task_id
+    assert preview["priorities"] == ["milestone"]
+    assert (roadmap.read_bytes(), index.read_bytes(), note.read_bytes()) == original
+
+    assert main(["planning", "migrate", "--json"]) == 1
+    assert "requires a terminal" in json.loads(capsys.readouterr().out)["error"]
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    answers = iter(["1", "yes", "y"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    replace = os.replace
+
+    def fail_note(source, target):
+        if target == note:
+            raise OSError("simulated note write failure")
+        replace(source, target)
+
+    monkeypatch.setattr("os.replace", fail_note)
+    assert main(["planning", "migrate", "--json"]) == 1
+    assert str(note.relative_to(tmp_path)) in json.loads(capsys.readouterr().out)["error"]
+    saved = roadmap.read_text()
+    assert "priority: medium" in saved
+    assert "area: tooling" in saved and "kind: epic" in saved
+    assert "Legacy notes" not in index.read_text()
+    assert f"[issue #1]({index_url}), repo#3" in index.read_text()
+    assert note_url in note.read_text()
+
+    monkeypatch.setattr("os.replace", replace)
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    assert main(["planning", "migrate", "--preview", "--json"]) == 0
+    recovery = json.loads(capsys.readouterr().out)
+    assert recovery["state"] == "recovery_preview"
+    assert recovery["tracking_updates"][0]["after"] == [index_url]
+    assert main(["planning", "migrate", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "recovered"
+    assert index_url in note.read_text()
+    assert roadmap.read_text() == saved
+    assert main(["planning", "check", "--json"]) == 0
+    capsys.readouterr()
+    assert main(["task", "list", "--json"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed[0]["tracked_in"] == index_url and listed[1]["note"] is None
+    assert main(["roadmap", "show", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ready"] == ["later"]
+
+
+
+def test_migration_cancellation_and_source_change_leave_legacy_roadmap(tmp_path, monkeypatch, capsys):
+    tasks = tmp_path / ".dev/tasks"
+    tasks.mkdir()
+    roadmap = tasks / "roadmap.yaml"
+    index = tasks / "INDEX.md"
+    legacy = "| Notes | Tracked in | Status |\n| --- | --- | --- |\n| Deploy | | Done |\n"
+    index.write_text(legacy)
+    monkeypatch.chdir(tmp_path)
+    assert main(["planning", "migrate", "--preview", "--json"]) == 1
+    assert "requires an existing" in json.loads(capsys.readouterr().out)["error"]
+
+    roadmap.write_text("nodes: {}\n")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    assert main(["planning", "migrate", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "cancelled"
+    assert (roadmap.read_text(), index.read_text()) == ("nodes: {}\n", legacy)
+
+    def change_during_review(_):
+        index.write_text(legacy + "| Follow up | | Open |\n")
+        return "y"
+
+    monkeypatch.setattr("builtins.input", change_during_review)
+    assert main(["planning", "migrate", "--json"]) == 1
+    assert "changed during review" in json.loads(capsys.readouterr().out)["error"]
+    assert roadmap.read_text() == "nodes: {}\n"
+    assert "Follow up" in index.read_text()

@@ -6,7 +6,10 @@ from enum import StrEnum
 from pathlib import Path
 
 DEFAULT_WORKTREE_DIR = ".dev/worktrees"
-ACTIONS = ("edit", "test", "git.add", "git.commit", "checkout", "inventory.import", "task.new", "task.link", "worktree.add")
+ACTIONS = (
+    "edit", "test", "git.add", "git.commit", "checkout", "inventory.import", "task.new", "task.link",
+    "task.edit", "planning.migrate", "planning.render-index", "worktree.add",
+)
 
 
 class ChangeSize(StrEnum):

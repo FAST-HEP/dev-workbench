@@ -55,7 +55,7 @@ def test_checkout_preserves_occupied_destination(tmp_path, monkeypatch, capsys):
     assert note.read_text() == "keep"
 
 
-@pytest.mark.parametrize("command", [("status",), ("checkout",), ("planning", "check")])
+@pytest.mark.parametrize("command", [("status",), ("checkout",), ("index",), ("planning", "check")])
 def test_missing_manifest_errors_use_requested_output_format(command, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".dev-workbench.toml").touch()
@@ -298,6 +298,147 @@ def status_repository(root, name="repo", *, remote="https://example.invalid/team
     git("-C", repository, "config", "user.email", "test@example.invalid")
     git("-C", repository, "remote", "add", "origin", remote)
     return repository
+
+
+def test_index_reads_root_declarations_and_preserves_pixi_scopes(tmp_path, monkeypatch, capsys):
+    url = "https://example.invalid/team/repo.git"
+    config_path(tmp_path).write_text(f'[[repositories]]\npath = "repo"\nurl = "{url}"\n')
+    repo = status_repository(tmp_path)
+    (repo / "pyproject.toml").write_text("""
+[project]
+name = "example"
+description = "A package"
+dynamic = ["version"]
+requires-python = ">=3.13"
+
+[tool.pixi.tasks]
+test = { cmd = "do not run", env = { PASSWORD = "do not print" } }
+
+[tool.pixi.feature.dev.target.linux-64.tasks]
+test = [{ task = "build", environment = "ci", args = ["do not print"] }]
+""")
+    (repo / "pixi.toml").write_text("""
+[workspace]
+name = "example-workspace"
+
+[package]
+name = "example-conda"
+version = "1.2"
+
+[feature.dev.tasks]
+test = { depends-on = "format" }
+
+[target.osx.tasks]
+test = "do not run"
+
+[environments.ci.tasks]
+test = "do not run"
+""")
+    nested = repo / "nested"
+    nested.mkdir()
+    (nested / "pixi.toml").write_text("[[[ignore nested manifests")
+    monkeypatch.chdir(nested)
+    files_before = sorted(repo.rglob("*"))
+
+    assert main(["index", "--json"]) == 0
+    output = capsys.readouterr()
+    assert not output.err
+    assert "do not print" not in output.out
+    [report] = json.loads(output.out)
+    assert report["path"] == "repo"
+    assert report["state"] == "present"
+    assert report["diagnostics"] == []
+    python, workspace, package = report["packages"]
+    assert python == {
+        "kind": "python-project", "source": "pyproject.toml", "name": "example",
+        "description": "A package", "requires_python": ">=3.13", "version": None,
+        "version_dynamic": True,
+    }
+    assert (workspace["kind"], workspace["name"]) == ("pixi-workspace", "example-workspace")
+    assert (package["kind"], package["version"]) == ("pixi-package", "1.2")
+    assert {task["name"] for task in report["tasks"]} == {"test"}
+    assert [
+        (task["source"], task["feature"], task["target"], task["environment"], task["depends_on"])
+        for task in report["tasks"]
+    ] == [
+        ("pyproject.toml", None, None, None, []),
+        ("pyproject.toml", "dev", "linux-64", None, [{"task": "build", "environment": "ci"}]),
+        ("pixi.toml", None, "osx", None, []),
+        ("pixi.toml", "dev", None, None, [{"task": "format", "environment": None}]),
+        ("pixi.toml", None, None, "ci", []),
+    ]
+    assert main(["index"]) == 0
+    output = capsys.readouterr()
+    assert "dynamic version" in output.out
+    assert "feature dev, target linux-64] | depends on build (ci)" in output.out
+    assert "do not print" not in output.out
+    assert sorted(repo.rglob("*")) == files_before
+
+
+def test_index_reports_partial_results_in_both_formats(tmp_path, monkeypatch, capsys):
+    url = "https://example.invalid/team/repo.git"
+    names = ("missing", "empty", "occupied", "mismatch", "broken", "bad-metadata", "good")
+    config_path(tmp_path).write_text(
+        "".join(f'[[repositories]]\npath = "{name}"\nurl = "{url}"\n' for name in names)
+    )
+    status_repository(tmp_path, "empty")
+    (tmp_path / "occupied").mkdir()
+    (tmp_path / "occupied/pyproject.toml").write_text('[project]\nname = "ignore me"\n')
+    status_repository(tmp_path, "mismatch", remote="https://example.invalid/team/other.git")
+    broken = status_repository(tmp_path, "broken")
+    (broken / ".git/index").write_bytes(b"corrupt")
+    bad = status_repository(tmp_path, "bad-metadata")
+    (bad / "pyproject.toml").write_text("[[broken")
+    (bad / "pixi.toml").write_text('[tasks]\ncheck = "do not run"\ninvalid = 42\n')
+    good = status_repository(tmp_path, "good")
+    (good / "pixi.toml").write_text('[project]\nname = "legacy-pixi"\n')
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["index", "--json"]) == 1
+    output = capsys.readouterr()
+    assert not output.err
+    reports = json.loads(output.out)
+    assert [report["path"] for report in reports] == list(names)
+    assert [report["state"] for report in reports] == [
+        "missing", "present", "occupied", "remote-mismatch", "git-error", "present", "present",
+    ]
+    assert all(not report["packages"] and not report["tasks"] for report in reports[:5])
+    assert reports[5]["diagnostics"] == [
+        {"source": "pyproject.toml", "message": "Invalid TOML."},
+        {"source": "pixi.toml", "message": "Invalid declaration for Pixi task 'invalid'."},
+    ]
+    assert [task["name"] for task in reports[5]["tasks"]] == ["check"]
+    assert reports[6]["packages"][0]["name"] == "legacy-pixi"
+
+    assert main(["index"]) == 1
+    output = capsys.readouterr().out
+    assert "empty: present\n  No package or Pixi task declarations." in output
+    assert "occupied: occupied" in output
+    assert "bad-metadata: present" in output
+    assert "pyproject.toml: Invalid TOML." in output
+    assert "legacy-pixi" in output
+    assert "ignore me" not in output
+
+
+def test_index_skips_absent_metadata_and_rejects_external_manifest_link(tmp_path, monkeypatch, capsys):
+    url = "https://example.invalid/team/repo.git"
+    config_path(tmp_path).write_text(
+        f'[[repositories]]\npath = "missing"\nurl = "{url}"\n'
+        f'[[repositories]]\npath = "repo"\nurl = "{url}"\n'
+    )
+    repo = status_repository(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(["index", "--json"]) == 0
+    assert [report["state"] for report in json.loads(capsys.readouterr().out)] == ["missing", "present"]
+    external = tmp_path / "external.toml"
+    external.write_text('[project]\nname = "out of scope"\n')
+    (repo / "pyproject.toml").symlink_to(external)
+    assert main(["index", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)[1]
+    assert report["packages"] == []
+    assert report["diagnostics"] == [{
+        "source": "pyproject.toml", "message": "Metadata must be a regular file inside the checkout.",
+    }]
 
 
 def test_status_counts_changes_and_compares_local_refs(tmp_path, monkeypatch, capsys):

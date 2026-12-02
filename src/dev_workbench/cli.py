@@ -31,6 +31,7 @@ from .planning import (
 from .planning_migration import migrate_planning
 from .policy import ChangeSize, resolve_policy
 from .providers import discover
+from .repository_index import index_lines, index_repository
 from .task_completion import complete_task, completion_failed
 from .task_git import add_task_worktree
 from .task_purge import purge_task
@@ -161,6 +162,25 @@ def status_command(json_output: JsonOutput = False):
 def checkout_command(json_output: JsonOutput = False):
     """Clone missing repositories and report existing checkouts."""
     report_inventory(checkout, json_output)
+
+
+@app.command("index")
+def index_command(json_output: JsonOutput = False):
+    """List declared package metadata and Pixi tasks in accepted checkouts."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        repositories = document.get("repositories", [])
+        validate_inventory(root, repositories)
+        reports = [index_repository(root, repository) for repository in repositories]
+        if json_output:
+            print(json.dumps(reports, indent=2))
+        elif reports:
+            for report in reports:
+                print("\n".join(index_lines(report)))
+        else:
+            print("No accepted repositories.")
+        if any(report["state"] not in {"present", "missing"} or report["diagnostics"] for report in reports):
+            raise typer.Exit(1)
 
 
 @app.command("discover")

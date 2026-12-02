@@ -4,6 +4,7 @@ import json
 import sys
 from contextlib import contextmanager
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated
@@ -16,7 +17,7 @@ from rich.table import Table as RichTable
 from rich.text import Text
 from tomlkit.items import Table
 
-from .imports import ask, review_import
+from .imports import review_import
 from .issues import draft_issue, link_task
 from .planning import (
     TASK_STATES,
@@ -30,6 +31,7 @@ from .planning import (
 )
 from .planning_migration import migrate_planning
 from .policy import ChangeSize, resolve_policy
+from .prompts import ask
 from .providers import discover
 from .repository_index import index_lines, index_repository
 from .task_completion import complete_task, completion_failed
@@ -88,6 +90,10 @@ def load_workspace():
     root, path = resolve_workspace(Path.cwd())
     original = path.read_text(encoding="utf-8")
     return root, path, tomlkit.parse(original), original
+
+
+def confirm_prompt(message: str) -> str:
+    return ask(message, True, keys="yn", default="n")
 
 
 @contextmanager
@@ -201,7 +207,8 @@ def discover_command(
             typer.echo(f"Error: {message}", err=True)
         raise typer.Exit(2)
     credentials = SimpleNamespace(token_file=token_file, auth=auth,
-                                  prompt=lambda message: ask(message, json_output),
+                                  prompt=partial(ask, json_output=json_output),
+                                  menu_prompt=partial(ask, json_output=json_output, keys="123"),
                                   output=sys.stderr if json_output else sys.stdout)
     with command_errors(json_errors=json_output):
         root, path, document, original = load_workspace()
@@ -285,7 +292,7 @@ def planning_migrate(
         if not preview:
             resolve_policy(document).require("planning.migrate")
         report = migrate_planning(root, preview=preview, show=lambda report: print_migration(report, err=True),
-                                  prompt=lambda message: ask(message, True))
+                                  prompt=partial(ask, json_output=True), confirm=confirm_prompt)
         if json_output:
             print(json.dumps(report, indent=2))
         else:
@@ -526,12 +533,11 @@ def task_done(
         if token_file is not None and auth is not None:
             raise ValueError("--token-file and --auth are mutually exclusive.")
         root, _, document, _ = load_workspace()
-        def prompt(message: str) -> str:
-            return ask(message, True)
-
-        credentials = SimpleNamespace(token_file=token_file, auth=auth, prompt=prompt, output=sys.stderr)
+        credentials = SimpleNamespace(token_file=token_file, auth=auth, output=sys.stderr,
+                                      prompt=partial(ask, json_output=True),
+                                      menu_prompt=partial(ask, json_output=True, keys="123"))
         report = complete_task(root, document, task_id, preview=preview, interactive=sys.stdin.isatty(),
-                               prompt=prompt, credentials=credentials)
+                               prompt=confirm_prompt, credentials=credentials)
         if json_output:
             print(json.dumps(report, indent=2))
         else:
@@ -614,7 +620,7 @@ def task_removal_command(task_id: str, *, preview: bool, json_output: bool, disc
         root, _, document, _ = load_workspace()
         report = purge_task(root, document, task_id, preview=preview, interactive=sys.stdin.isatty(), discard=discard,
                             show=lambda result: print_task_removal(result, discard=discard, err=True),
-                            prompt=lambda message: ask(message, True))
+                            prompt=confirm_prompt)
         if json_output:
             print(json.dumps(report, indent=2))
         else:
@@ -703,7 +709,7 @@ def worktree_remove(
         root, _, document, _ = load_workspace()
         report = remove_worktree(root, document, path, preview=preview, interactive=sys.stdin.isatty(),
                                  show=lambda result: print_worktree_removal(result, err=True),
-                                 prompt=lambda message: ask(message, True))
+                                 prompt=confirm_prompt)
         if json_output:
             print(json.dumps(report, indent=2))
         else:

@@ -1,6 +1,11 @@
 import json
 import os
+import pty
+import select
 import subprocess
+import sys
+import termios
+from textwrap import dedent
 
 import pytest
 
@@ -15,6 +20,55 @@ def config_path(root):
     path = root / ".dev/config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def test_single_key_prompts_advance_immediately_and_restore_terminal():
+    command = dedent("""
+        import json
+        from dev_workbench.prompts import ask
+
+        first = ask("First? [y/N] ", True, keys="yn", default="n")
+        second = ask("Second? [y/N] ", True, keys="yn", default="n")
+        menu = ask("Choose 1, 2, or 3: ", True, keys="123")
+        try:
+            ask("More? [y/N] ", True, keys="yn", default="n")
+        except EOFError:
+            path = ask("Token file: ", True)
+        print(json.dumps([first, second, menu, path]))
+    """)
+    master, terminal = pty.openpty()
+    try:
+        original = termios.tcgetattr(terminal)
+        with subprocess.Popen([sys.executable, "-c", command], stdin=terminal,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            assert child.stderr is not None
+
+            def respond(prompt, keys):
+                seen = b""
+                while prompt not in seen:
+                    ready, _, _ = select.select([child.stderr], [], [], 5)
+                    assert ready, f"Timed out waiting for {prompt!r}. Received {seen!r}."
+                    chunk = os.read(child.stderr.fileno(), 4096)
+                    assert chunk, f"Prompt {prompt!r} missing from {seen!r}."
+                    seen += chunk
+                os.write(master, keys)
+
+            try:
+                respond(b"First? [y/N] ", b"xYY")
+                respond(b"Second? [y/N] ", b"\n")
+                respond(b"Choose 1, 2, or 3: ", b"3")
+                respond(b"More? [y/N] ", b"\x04")
+                respond(b"Token file: ", b"local token path\n")
+                stdout, _ = child.communicate(timeout=5)
+                assert child.returncode == 0
+                assert json.loads(stdout) == ["y", "n", "3", "local token path"]
+                assert termios.tcgetattr(terminal) == original
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        os.close(terminal)
 
 
 def test_checkout_is_repeatable_and_status_finds_parent(tmp_path, monkeypatch, capsys):

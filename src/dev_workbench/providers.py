@@ -22,7 +22,8 @@ def credential(provider, host, args):
             print("1. Use the active CLI credential (may have broad access or come from the environment)", file=output)
             print("2. Enter a dedicated fine-grained token", file=output)
             print("3. Read a token file", file=output)
-            choice = prompt("Choose 1, 2, or 3: ").strip()
+            menu_prompt = getattr(args, "menu_prompt", prompt)
+            choice = menu_prompt("Choose 1, 2, or 3: ").strip()
         if choice in {"1", "cli"}:
             print(f"Using the active credential for {host}. It may have broad permissions.", file=output)
             return None if provider == "gitlab" else cli_token(host)

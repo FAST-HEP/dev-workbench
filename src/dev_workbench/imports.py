@@ -8,6 +8,7 @@ from typing import TypedDict
 
 import tomlkit
 
+from .prompts import ask
 from .workspace import (
     checkout_path,
     identity,
@@ -85,13 +86,6 @@ def plan_import(root: Path, repositories, discovered, source_name: str | None, p
     return report
 
 
-def ask(message: str, json_output: bool) -> str:
-    if json_output:
-        print(message, end="", file=sys.stderr, flush=True)
-        return input("")
-    return input(message)
-
-
 def review_import(
     root: Path, path: Path, document, original, discovered, *,
     source_name=None, bulk_location=None, preview=False, json_output=False,
@@ -115,15 +109,12 @@ def review_import(
         with NamedTemporaryFile(mode="w+", encoding="utf-8", prefix="dev-workbench-decisions-") as decisions:
             if bulk_location is not None:
                 reply = ask(f"Add all {len(candidates)} repositories from {bulk_location} "
-                            f"to {path.relative_to(root)}? Checkouts happen separately. [y/N] ", json_output)
-                decision = "y" if reply.strip().lower() == "y" else "n"
-                decisions.write(f"{decision}\n" * len(candidates))
+                            f"to {path.relative_to(root)}? Checkouts happen separately. [y/N] ",
+                            json_output, keys="yn", default="n")
+                decisions.write(f"{reply}\n" * len(candidates))
             else:
                 for candidate in candidates:
-                    while True:
-                        decision = ask(f"Import {candidate['path']}? [y/N/s] ", json_output).strip().lower() or "n"
-                        if decision in {"y", "n", "s"}:
-                            break
+                    decision = ask(f"Import {candidate['path']}? [y/N/s] ", json_output, keys="yns", default="n")
                     decisions.write(f"{decision}\n")
                     decisions.flush()
                     if decision == "s":

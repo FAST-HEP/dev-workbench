@@ -87,6 +87,40 @@ For `status`, a `present` entry includes a `git` object:
 uses the same result data and exit rules. A failure that prevents a report
 exits 1 and returns an `error` object in JSON mode.
 
+### Workspace repository index
+
+Run `pixi run dev index` to find declared package metadata and Pixi tasks
+across the accepted inventory. The index reads repository-root
+`pyproject.toml` and `pixi.toml` in matching local checkouts. It reads the
+working copy without running tasks, building projects, fetching Git refs, or
+writing reports.
+
+Package entries identify Python projects, Pixi packages, and Pixi workspaces.
+They show their declared name, description, version, and Python requirement
+where available. A Python version declared dynamic is shown as dynamic.
+Each Pixi task declaration appears with its source and scope, including
+feature, platform target, or inline environment where applicable. Use Pixi
+to resolve which tasks are available in a particular environment.
+[Pixi task declarations](https://pixi.prefix.dev/v0.72.2/reference/pixi_manifest/#the-tasks-table)
+
+`dev index --json` emits an array in inventory order. Each entry contains
+`path`, `state` (the checkout state from `status`), and three arrays:
+
+- `packages` entries have `source`, `kind` (`python-project`, `pixi-package`,
+  or `pixi-workspace`), nullable `name`, `description`, `version`, and
+  `requires_python`, plus the boolean `version_dynamic`.
+- `tasks` entries have `source`, `name`, nullable `feature`, `target`, and
+  `environment`, and `depends_on` entries with `task` and nullable
+  `environment`. These describe task relationships. Task commands, arguments,
+  and environment variable values stay in the source manifest.
+- `diagnostics` entries have `source` and `message`.
+
+An empty inventory returns `[]`. Missing checkouts and absent metadata files
+are normal and exit 0. Occupied paths, remote mismatches, Git errors, or
+unreadable or malformed metadata exit 1 while preserving available results.
+An error that prevents the entire report returns an `error` object and
+exits 1. Both output formats use the same results and exit codes.
+
 ### Inspect external repositories
 
 For reviews and research that need to read code across files, reuse a managed

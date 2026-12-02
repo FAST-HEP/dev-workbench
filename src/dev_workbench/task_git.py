@@ -1,8 +1,12 @@
 """Associate task worktrees and review their local Git cleanup."""
 
+import hashlib
+import json
+import shlex
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import NotRequired, TypedDict
 
 from yaml import YAMLError, safe_dump, safe_load  # type: ignore[import-untyped]
@@ -16,8 +20,9 @@ from .planning import (
 )
 from .policy import resolve_policy
 from .task_archive import task_record
-from .workspace import CONFIG, git, status
+from .workspace import CONFIG, git, overlaps, status, status_git, validate_inventory
 from .worktrees import (
+    Record,
     WorktreePlan,
     add_worktree,
     configured_directory,
@@ -143,6 +148,57 @@ def worktree_in_use(path: Path) -> bool:
     return False
 
 
+def cleanup_source(root: Path, document: Mapping, entry: Record) -> Path | None:
+    source = recorded_source(root, entry)
+    if source is None or entry["repository"] == ".":
+        return source
+    inventory = next((repo for repo in document.get("repositories", [])
+                      if repo["path"] == entry["repository"]), None)
+    return source if inventory is not None and status(root, inventory, details=True)["state"] == "present" else None
+
+
+def worktree_files(target: Path) -> dict[str, list]:
+    report: dict[str, list] = {"tracked": [], "untracked": [], "ignored": []}
+    result = status_git("-C", target, "status", "--porcelain=v1", "-z", "--renames",
+                        "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")
+    if result.returncode or (result.stdout and not result.stdout.endswith("\0")):
+        raise ValueError("Could not read the worktree file status.")
+    fields = iter(result.stdout.split("\0")[:-1])
+    for field in fields:
+        if len(field) < 4 or field[2] != " ":
+            raise ValueError("Could not read the worktree file status.")
+        code, path = field[:2], field[3:]
+        if code == "??":
+            report["untracked"].append(path)
+        elif code == "!!":
+            report["ignored"].append(path)
+        else:
+            entry = {"path": path, "index": code[0], "worktree": code[1]}
+            if "R" in code or "C" in code:
+                original = next(fields, "")
+                if not original:
+                    raise ValueError("Could not read the worktree file status.")
+                entry["original_path"] = original
+            report["tracked"].append(entry)
+    return report
+
+
+def worktree_file_lines(files: dict[str, list]) -> list[str]:
+    lines = []
+    if files["tracked"]:
+        lines.append("  Tracked changes (index, working tree)")
+        for entry in files["tracked"]:
+            path = repr(entry["path"])
+            if "original_path" in entry:
+                path = f"{entry['original_path']!r} → {path}"
+            lines.append(f"    {entry['index']}{entry['worktree']} {path}")
+    for category, label in (("untracked", "Untracked items"), ("ignored", "Ignored items")):
+        if files[category]:
+            lines.append(f"  {label}")
+            lines.extend(f"    {path!r}" for path in files[category])
+    return lines
+
+
 def git_cleanup_plan(root: Path, document: Mapping, task_id: str) -> list[dict]:
     directory = configured_directory(root, document)
     registry = read_registry(root, directory)
@@ -163,11 +219,7 @@ def git_cleanup_plan(root: Path, document: Mapping, task_id: str) -> list[dict]:
         if entry is None or any(entry[field] != association[field] for field in ("repository", "branch", "base")):
             worktree["reason"] = deletion["reason"] = "Association does not match the worktree registry."
             continue
-        source = recorded_source(root, entry)
-        if repository != ".":
-            inventory = next((repo for repo in document.get("repositories", []) if repo["path"] == repository), None)
-            if inventory is None or status(root, inventory)["state"] != "present":
-                source = None
+        source = cleanup_source(root, document, entry)
         if source is None:
             worktree["reason"] = deletion["reason"] = "Repository is unavailable or outside the accepted inventory."
             continue
@@ -190,7 +242,7 @@ def git_cleanup_plan(root: Path, document: Mapping, task_id: str) -> list[dict]:
 
 def removal_state(
     allowed: bool, source: Path, target: Path, current: dict[str, str] | None,
-    branch_ref: str, report: dict,
+    branch_ref: str, report: dict, *, allow_local_files: bool = False,
 ) -> None:
     if current is None and not target.exists() and not target.is_symlink():
         report["state"] = "already_removed"
@@ -203,12 +255,18 @@ def removal_state(
     elif current.get("branch") != branch_ref or current["worktree"] != str(target):
         report["reason"] = "Worktree is detached or on a different branch."
     else:
-        status_result = git("--no-optional-locks", "-C", target, "status", "--porcelain=v1", "-z",
-                            "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")
-        if status_result.returncode or status_result.stdout:
-            report["reason"] = "Worktree has local changes or files, or its status is unavailable."
+        try:
+            files = worktree_files(target)
+        except ValueError as error:
+            report["reason"] = str(error)
             return
-        flags = git("-C", target, "ls-files", "-v", "-z")
+        if any(files.values()):
+            report["files"] = files
+        if "files" in report and not allow_local_files:
+            command = f"dev worktree remove {shlex.quote(report['path'])} --preview"
+            report["reason"] = f"Worktree has local changes or files. Review removal with {command}."
+            return
+        flags = status_git("-C", target, "ls-files", "-v", "-z")
         if flags.returncode or any(field and (field[0] == "S" or field[0].islower())
                                    for field in flags.stdout.split("\0")):
             report["reason"] = "Git index flags prevent verifying all worktree files."
@@ -216,6 +274,94 @@ def removal_state(
         report["state"] = "ready"
         identity = target.stat()
         report["worktree_identity"] = [identity.st_dev, identity.st_ino]
+
+
+def plan_removal(root: Path, document: Mapping, path: str) -> tuple[dict, Path | None]:
+    directory = configured_directory(root, document)
+    entry = read_registry(root, directory).get(path)
+    if entry is None:
+        raise ValueError(f"Select a registered workspace-relative path from dev worktree list: {path!r}.")
+    report: dict = {"path": path, "repository": entry["repository"], "branch": entry["branch"],
+                    "base": entry["base"], "state": "kept"}
+    if not resolve_policy(document).actions["worktree.remove"]:
+        return dict(report, reason="Workspace policy denies worktree.remove."), None
+    target = root / path
+    accepted = validate_inventory(root, document.get("repositories", []))
+    if overlaps(target.resolve(), accepted):
+        return dict(report, reason="Worktree overlaps an accepted checkout."), None
+    source = cleanup_source(root, document, entry)
+    if source is None:
+        return dict(report, reason="Repository is unavailable or outside the accepted inventory."), None
+    common = git_directory(source)
+    if common is None:
+        return dict(report, reason="Could not verify the Git repository."), None
+    info = common.stat()
+    report["repository_identity"] = [info.st_dev, info.st_ino]
+    current = git_worktrees(source).get(target)
+    branch_ref = f"refs/heads/{entry['branch']}"
+    report["branch_commit"] = ref_oid(source, branch_ref)
+    removal_state(True, source, target, current, branch_ref, report, allow_local_files=True)
+    if report["state"] == "ready" and "files" in report:
+        # Git protects initialized submodules during ordinary worktree removal.
+        # Keep that protection when forcing removal of local files.
+        tracked = status_git("-C", target, "ls-files", "--stage", "-z")
+        if tracked.returncode:
+            report.update(state="kept", reason="Could not inspect the worktree for initialized submodules.")
+        elif any(
+            row.startswith("160000 ") and (target / row.partition("\t")[2] / ".git").exists()
+            for row in tracked.stdout.split("\0")
+        ):
+            report.update(state="kept", reason="The worktree contains an initialized submodule.")
+    return report, source
+
+
+def remove_worktree(
+    root: Path, document: Mapping, path: str, *, preview: bool, interactive: bool,
+    show: Callable[[dict], None], prompt: Callable[[str], str],
+) -> dict:
+    def signature(report: dict) -> str:
+        return hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+
+    reviewed, _ = plan_removal(root, document, path)
+    mode = "preview" if preview else "apply"
+    report = dict(reviewed, mode=mode)
+    if preview or reviewed["state"] not in {"ready", "already_removed"}:
+        return report
+    if reviewed["state"] == "already_removed" and path in associations(root)[2]:
+        return report
+    if not interactive:
+        return dict(report, state="kept", reason="Worktree removal requires terminal confirmation.")
+    show(report)
+    action = "Permanently remove" if reviewed["state"] == "ready" else "Clear the missing worktree registration for"
+    note = " The files listed above will be deleted." if "files" in reviewed else ""
+    try:
+        confirmed = prompt(f"{action} {path}?{note} [y/N] ").strip().lower() == "y"
+    except (EOFError, KeyboardInterrupt):
+        confirmed = False
+    if not confirmed:
+        return dict(report, state="skipped", reason="Removal was declined or interrupted.")
+    with NamedTemporaryFile(mode="w+", encoding="utf-8", prefix="dev-workbench-worktree-") as decision:
+        decision.write(signature(reviewed))
+        decision.seek(0)
+        directory = configured_directory(root, document)
+        with registry_lock(root, directory):
+            current_document = workspace_config(root)
+            if configured_directory(root, current_document) != directory:
+                return dict(report, state="kept", reason="The worktree registry changed.")
+            current, source = plan_removal(root, current_document, path)
+            if signature(current) != decision.read() or source is None:
+                return dict(current, mode=mode, state="kept", reason="The reviewed worktree or file list changed.")
+            linked = associations(root)[2]
+            records = read_registry(root, directory) if path not in linked else None
+            if current["state"] == "ready":
+                force = ["--force"] if "files" in current else []
+                result = git("-C", source, "worktree", "remove", *force, "--", root / path)
+                if result.returncode:
+                    return dict(report, state="failed", reason="Git could not remove the worktree. Review before retrying.")
+            if records is not None:
+                del records[path]
+                write_registry(directory, records)
+            return dict(report, state="removed" if current["state"] == "ready" else "already_removed")
 
 
 def branch_state(

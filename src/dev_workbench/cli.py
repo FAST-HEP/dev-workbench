@@ -33,7 +33,7 @@ from .policy import ChangeSize, resolve_policy
 from .providers import discover
 from .repository_index import index_lines, index_repository
 from .task_completion import complete_task, completion_failed
-from .task_git import add_task_worktree
+from .task_git import add_task_worktree, remove_worktree, worktree_file_lines
 from .task_purge import purge_task
 from .workspace import (
     checkout,
@@ -49,7 +49,7 @@ task_app = typer.Typer(help="Manage local task notes", no_args_is_help=True)
 planning_app = typer.Typer(help="Manage local task and roadmap files", no_args_is_help=True)
 roadmap_app = typer.Typer(help="Inspect the workspace roadmap", no_args_is_help=True)
 policy_app = typer.Typer(help="Inspect workspace permissions", no_args_is_help=True)
-worktree_app = typer.Typer(help="Create and inspect local worktrees", no_args_is_help=True)
+worktree_app = typer.Typer(help="Manage local worktrees", no_args_is_help=True)
 app.add_typer(task_app, name="task")
 app.add_typer(issue_app, name="issue")
 app.add_typer(planning_app, name="planning")
@@ -551,6 +551,8 @@ def task_done(
                     print(f"  {entry['integration_ref']} at {integration}, branch tip {entry.get('branch_commit')}")
                 if entry.get("reason"):
                     print(f"  {entry['reason']}")
+                if entry.get("files"):
+                    print("\n".join(worktree_file_lines(entry["files"])))
         if completion_failed(report):
             raise typer.Exit(1)
 
@@ -678,6 +680,35 @@ def worktree_add(
                 print(f"Branch exists: {report['branch_exists']}. Worktree exists: {report['worktree_exists']}.")
                 print(f"Destination exists: {report['path_exists']}.")
         if not preview and report["state"] != "created":
+            raise typer.Exit(1)
+
+
+def print_worktree_removal(report: dict, *, err: bool = False) -> None:
+    typer.echo(f"{report['path']} [{report['state'].replace('_', ' ')}] ({report['branch']})", err=err)
+    if report.get("reason"):
+        typer.echo(f"  {report['reason']}", err=err)
+    if report.get("files") and report["state"] != "removed":
+        for line in worktree_file_lines(report["files"]):
+            typer.echo(line, err=err)
+
+
+@worktree_app.command("remove")
+def worktree_remove(
+    path: Annotated[str, typer.Argument(help="Workspace-relative path from dev worktree list.")],
+    preview: Annotated[bool, typer.Option("--preview", help="Show what would be removed.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Remove a registered worktree after interactive review."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        report = remove_worktree(root, document, path, preview=preview, interactive=sys.stdin.isatty(),
+                                 show=lambda result: print_worktree_removal(result, err=True),
+                                 prompt=lambda message: ask(message, True))
+        if json_output:
+            print(json.dumps(report, indent=2))
+        else:
+            print_worktree_removal(report)
+        if not preview and report["state"] in {"kept", "failed"}:
             raise typer.Exit(1)
 
 

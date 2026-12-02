@@ -29,6 +29,74 @@ def config(tmp_path, monkeypatch):
     return path
 
 
+def test_remove_worktree_reviews_local_files_and_rechecks_before_deleting(tmp_path, config, monkeypatch, capsys):
+    init_repo(tmp_path)
+    assert main(["worktree", "add", "--repo", ".", "remove-me", "--json"]) == 0
+    path = json.loads(capsys.readouterr().out)["path"]
+    target = tmp_path / path
+    (tmp_path / ".git/info/exclude").write_text(".pixi/\n")
+    (target / ".pixi").mkdir()
+    (target / ".pixi/local-env").touch()
+    git(target, "mv", "tracked", "renamed")
+    (target / "untracked").touch()
+    command = ["worktree", "remove", path]
+
+    assert main([*command, "--preview", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["files"] == {
+        "tracked": [{"path": "renamed", "original_path": "tracked", "index": "R", "worktree": " "}],
+        "untracked": ["untracked"],
+        "ignored": [".pixi/"],
+    }
+    assert main([*command, "--preview"]) == 0
+    review = capsys.readouterr().out
+    assert "Ignored items\n    '.pixi/'" in review
+    assert "local-env" not in review
+    assert main([*command, "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["state"] == "kept"
+    assert target.exists()
+
+    def change_after_review(_prompt):
+        (target / "new file").touch()
+        return "y"
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", change_after_review)
+    assert main([*command, "--json"]) == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out)["reason"] == "The reviewed worktree or file list changed."
+    assert "The files listed above will be deleted." in output.err
+    assert (target / "new file").exists()
+
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    assert main([*command, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "skipped"
+    assert target.exists()
+
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    assert main([*command, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "removed"
+    assert not target.exists()
+    assert git(tmp_path, "branch", "--list", "remove-me") == "remove-me"
+    assert main(["worktree", "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_remove_worktree_denies_policy_and_confines_target(tmp_path, config, monkeypatch, capsys):
+    init_repo(tmp_path)
+    assert main(["worktree", "add", "--repo", ".", "keep-me", "--json"]) == 0
+    path = json.loads(capsys.readouterr().out)["path"]
+    config.write_text('[policy.actions]\n"worktree.remove" = false\n')
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("must not prompt"))
+    assert main(["worktree", "remove", path, "--preview", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "kept"
+    assert main(["worktree", "remove", path, "--json"]) == 1
+    assert "policy denies" in json.loads(capsys.readouterr().out)["reason"]
+    assert main(["worktree", "remove", ".", "--json"]) == 1
+    assert "registered workspace-relative path" in json.loads(capsys.readouterr().out)["error"]
+    assert (tmp_path / path).is_dir()
+
+
 @pytest.mark.parametrize("mode,required", [
     ("always", [True, True, True]),
     ("skip-for-small", [False, True, True]),

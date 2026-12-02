@@ -38,7 +38,7 @@ default directory in the starter. Add your own ignore rule for a custom path.
 | `task.done` | Archiving a local task through `dev task done` |
 | `task.purge` | Permanently removing a reviewed, completed task and its archived notes |
 | `task.discard` | Permanently removing an unlinked open seed after review |
-| `worktree.remove` | Removing a confirmed task worktree |
+| `worktree.remove` | Removing a worktree after interactive confirmation |
 | `git.branch.delete` | Deleting a confirmed, integrated local branch |
 | `issue.close` | Closing a confirmed tracking issue |
 
@@ -56,7 +56,7 @@ commands and workspace planning files can be used directly in every mode.
 `worktree_dir`, `change_size`, and `worktree_required`. It exits 0 when it can
 display the policy and 1 on an invalid config.
 
-## Create and inspect worktrees
+## Manage worktrees
 
 ```sh
 pixi run dev worktree add --repo repos/flow fix/import-preview --preview
@@ -96,5 +96,29 @@ files even if the linked checkout contains its own config.
 After an interrupted creation, inspect `dev worktree list` and Git's worktree
 list before retrying. Existing branches and destinations need manual review.
 If an interrupted process left the add lock behind, clear it only after
-confirming no worktree update is running. Task-associated cleanup is
-reviewed through `dev task done`. Use Git for other worktrees.
+confirming no worktree update is running.
+
+Review removal using the exact workspace-relative path from `dev worktree list`.
+Run from outside the worktree you intend to remove.
+
+```sh
+pixi run dev worktree remove .dev/worktrees/repos/flow/fix-import-preview --preview
+pixi run dev worktree remove .dev/worktrees/repos/flow/fix-import-preview
+```
+
+Preview shows tracked changes, untracked paths, and ignored items. An ignored
+directory such as `.pixi/` can appear as one path, with no size calculation.
+Apply shows the same file list and asks for confirmation in a terminal.
+Confirming permanently deletes the checkout and the displayed local files.
+Workbench checks the target and file list again before removal. It keeps the
+branch and retains task associations for subsequent branch cleanup through
+`dev task done`.
+
+`worktree remove --json` returns one result with `mode`, `path`, `repository`,
+`branch`, `base`, and `state`. When local files are present, `files` contains
+`tracked` entries with `path`, `index`, `worktree`, and `original_path` for
+renames or copies, plus `untracked` and `ignored` path arrays. The result may
+include a `reason` and verification details. Preview exits 0 for a report.
+Apply exits 0 for `removed`, `already_removed`, or `skipped` and exits 1 for
+`kept` or `failed`. Errors that prevent a report return an `error` object and
+exit 1. Review text and prompts go to stderr.

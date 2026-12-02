@@ -271,11 +271,29 @@ def test_task_cleanup_keeps_a_worktree_in_use_or_with_ignored_files(workspace, m
     scratch.write_text("keep this ignored file\n")
     action = run("task", "done", TASK, "--preview")["cleanup"][0]
     assert action["state"] == "kept" and "local changes or files" in action["reason"]
+    assert action["files"] == {"tracked": [], "untracked": [], "ignored": ["scratch.cache"]}
     scratch.unlink()
     git(tree, "update-index", "--assume-unchanged", "content.txt")
     (tree / "content.txt").write_text("hidden local change\n")
     action = run("task", "done", TASK, "--preview")["cleanup"][0]
     assert action["state"] == "kept" and "index flags" in action["reason"]
+
+
+def test_explicit_worktree_removal_preserves_task_branch_cleanup(workspace, monkeypatch):
+    root, _, _, run = workspace
+    entry = add_worktree(run, "remove-separately")
+    tree = root / entry["path"]
+    (tree / "scratch").touch()
+    confirm(monkeypatch, ["y"])
+    assert run("worktree", "remove", entry["path"])["state"] == "removed"
+    assert not tree.exists()
+    assert git(root, "branch", "--list", entry["branch"]) == entry["branch"]
+    assert run("worktree", "remove", entry["path"])["state"] == "already_removed"
+    actions = run("task", "done", TASK, "--preview")["cleanup"]
+    assert [action["state"] for action in actions] == ["already_removed", "ready"]
+    confirm(monkeypatch, ["y"])
+    assert run("task", "done", TASK)["cleanup"][1]["state"] == "removed"
+    assert git(root, "branch", "--list", entry["branch"]) == ""
 
 
 def test_cleanup_policy_denies_each_disabled_action(workspace, monkeypatch):

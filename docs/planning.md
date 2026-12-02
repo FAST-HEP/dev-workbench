@@ -148,8 +148,11 @@ primary issue. A terminal is required for cleanup, and each action requires
 its own confirmation. Without one, the local archive completes and the report
 lists actions for manual follow-up. Workbench removes clean worktrees on their
 recorded branch. It keeps worktrees with tracked, untracked, or ignored changes,
-as well as worktrees that are locked, detached, or in use. Run cleanup from
-outside the worktree you intend to remove.
+and shows the affected paths in the removal result. It also keeps worktrees that
+are locked, detached, or in use. To review permanent removal of a worktree
+with local files, use `dev worktree remove <path> --preview` first. Rerun
+`dev task done` after removing the worktree to review branch cleanup. Run
+cleanup from outside the worktree you intend to remove.
 
 Branch cleanup uses the named local integration ref. Workbench shows the ref
 and both commits during review and checks again before deleting. The branch

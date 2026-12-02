@@ -56,7 +56,7 @@ def confirm(monkeypatch, answers):
         return next(replies)
 
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setattr("dev_workbench.cli.ask", lambda prompt, _: input_reply(prompt))
+    monkeypatch.setattr("dev_workbench.cli.ask", lambda prompt, _, **kwargs: input_reply(prompt))
     return prompts
 
 
@@ -154,7 +154,7 @@ def test_cleanup_revalidates_branch_after_confirmation(workspace, monkeypatch):
     tree = root / outcome["path"]
     prompts = []
 
-    def move_integration(prompt, _):
+    def move_integration(prompt, _, **kwargs):
         prompts.append(prompt)
         if len(prompts) == 2:
             git(root, "commit", "--allow-empty", "-qm", "changed integration")
@@ -417,7 +417,7 @@ def test_purge_keeps_task_if_archive_changes_during_review(workspace, monkeypatc
     note = tasks / ".finished" / TASK / "seed.md"
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
 
-    def change_archive(*args):
+    def change_archive(*args, **kwargs):
         note.write_text("A new note after review.\n")
         return "y"
 

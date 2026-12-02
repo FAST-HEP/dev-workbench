@@ -369,7 +369,9 @@ def choose(prompt: Callable[[str], str], question: str, options: list[str], defa
             return answer
 
 
-def review_migration(plan: MigrationPlan, decisions: dict, prompt: Callable[[str], str]) -> None:
+def review_migration(
+    plan: MigrationPlan, decisions: dict, prompt: Callable[[str], str], confirm: Callable[[str], str],
+) -> None:
     for task, decision in zip(plan.legacy, decisions["tasks"], strict=True):
         if task.id_review:
             value = prompt(f"Stable ID for {task.record['title']} [{task.id}] ").strip()
@@ -396,7 +398,7 @@ def review_migration(plan: MigrationPlan, decisions: dict, prompt: Callable[[str
         states = [decisions["tasks"][row]["state"] for row in decisions["links"][node_id].values() if row is not None]
         if states and previous not in TASK_STATES:
             status = linked_node_status(states)
-            if choose(prompt, f"Use task links for {node_id} and change {previous} to {status}?", ["y", "n"], "n") == "n":
+            if confirm(f"Use task links for {node_id} and change {previous} to {status}? [y/N] ") != "y":
                 decisions["links"][node_id] = dict.fromkeys(sources)
 
 
@@ -423,6 +425,7 @@ def apply_migration(plan: MigrationPlan, decisions: dict) -> None:
 
 def migrate_planning(
     root: Path, *, preview: bool, show: Callable[[dict], None], prompt: Callable[[str], str],
+    confirm: Callable[[str], str],
 ) -> dict:
     plan = prepare_migration(root)
     decisions = default_decisions(plan)
@@ -436,12 +439,12 @@ def migrate_planning(
     show(proposed)
     try:
         with NamedTemporaryFile(mode="w+", encoding="utf-8", prefix="dev-workbench-migration-") as reviewed:
-            review_migration(plan, decisions, prompt)
+            review_migration(plan, decisions, prompt, confirm)
             report = migration_report(plan, decisions, "reviewed")
             show(report)
             if report["projection_error"]:
                 raise ValueError(report["projection_error"])
-            if choose(prompt, "Apply the reviewed planning changes?", ["y", "n"], "n") != "y":
+            if confirm("Apply the reviewed planning changes? [y/N] ") != "y":
                 return dict(report, state="cancelled")
             json.dump(decisions, reviewed)
             reviewed.seek(0)

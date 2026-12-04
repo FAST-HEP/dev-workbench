@@ -1,5 +1,7 @@
 import json
 import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -27,6 +29,29 @@ def config(tmp_path, monkeypatch):
     path.touch()
     monkeypatch.chdir(tmp_path)
     return path
+
+
+def test_parallel_log_writers_use_owning_workspace(tmp_path, config, capsys):
+    init_repo(tmp_path)
+    worktrees = []
+    for branch in ("writer-one", "writer-two"):
+        assert main(["worktree", "add", "--repo", ".", branch, "--json"]) == 0
+        worktrees.append(tmp_path / json.loads(capsys.readouterr().out)["path"])
+
+    def record(number):
+        return subprocess.run(
+            [sys.executable, "-m", "dev_workbench.cli", "log", "add", "--quiet", f"Checkpoint {number}"],
+            cwd=worktrees[number % 2], check=True, capture_output=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(record, range(12)))
+    assert all(result.stdout == b"" and result.stderr == b"" for result in results)
+    assert all(not (tree / ".dev/log").exists() for tree in worktrees)
+    assert main(["log", "show", "--last", "12", "--json"]) == 0
+    entries = json.loads(capsys.readouterr().out)
+    assert {entry["summary"] for entry in entries} == {f"Checkpoint {number}" for number in range(12)}
+    assert len(entries) == 12
 
 
 def test_remove_worktree_reviews_local_files_and_rechecks_before_deleting(tmp_path, config, monkeypatch, capsys):

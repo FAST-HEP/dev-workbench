@@ -3,6 +3,7 @@
 import json
 import sys
 from contextlib import contextmanager
+from datetime import date
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
@@ -37,6 +38,17 @@ from .repository_index import index_lines, index_repository
 from .task_completion import complete_task, completion_failed
 from .task_git import add_task_worktree, remove_worktree, worktree_file_lines
 from .task_purge import purge_task
+from .work_log import (
+    append_entry,
+    compact_line,
+    compact_logs,
+    day_entries,
+    log_directory,
+    markdown_report,
+    parse_day,
+    recent_entries,
+    utc_now,
+)
 from .workspace import (
     checkout,
     existing_repositories,
@@ -52,12 +64,14 @@ planning_app = typer.Typer(help="Manage local task and roadmap files", no_args_i
 roadmap_app = typer.Typer(help="Inspect the workspace roadmap", no_args_is_help=True)
 policy_app = typer.Typer(help="Inspect workspace permissions", no_args_is_help=True)
 worktree_app = typer.Typer(help="Manage local worktrees", no_args_is_help=True)
+log_app = typer.Typer(help="Record and read workspace checkpoints", no_args_is_help=True)
 app.add_typer(task_app, name="task")
 app.add_typer(issue_app, name="issue")
 app.add_typer(planning_app, name="planning")
 app.add_typer(roadmap_app, name="roadmap")
 app.add_typer(policy_app, name="policy")
 app.add_typer(worktree_app, name="worktree")
+app.add_typer(log_app, name="log")
 
 JsonOutput = Annotated[bool, typer.Option("--json", help="Write a machine-readable result.")]
 Preview = Annotated[bool, typer.Option("--preview", help="Show candidates without updating the inventory.")]
@@ -733,6 +747,99 @@ def worktree_list(json_output: JsonOutput = False):
                 branch = "branch present" if entry["branch_exists"] else "branch absent"
                 worktree = "checkout present" if entry["worktree_exists"] else "checkout absent"
                 print(f"{entry['path']}: {entry['state']} ({entry['repository']} / {entry['branch']}, {branch}, {worktree})")
+
+
+@log_app.command("add")
+def log_add(
+    summary: Annotated[str, typer.Argument(help="One short checkpoint summary.")],
+    task: Annotated[str | None, typer.Option("--task", help="Stable workspace task ID.")] = None,
+    commands: Annotated[list[str] | None, typer.Option("--command", help="Significant command, without secrets.")] = None,
+    tools: Annotated[list[str] | None, typer.Option("--tool", help="Tool used.")] = None,
+    skills: Annotated[list[str] | None, typer.Option("--skill", help="Skill used.")] = None,
+    refs: Annotated[list[str] | None, typer.Option("--ref", help="Git reference as REPOSITORY=COMMIT.")] = None,
+    quiet: Annotated[bool, typer.Option("--quiet", help="Suppress successful output.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Append a checkpoint to the workspace log."""
+    with command_errors(json_errors=json_output):
+        if quiet and json_output:
+            raise ValueError("--quiet and --json are mutually exclusive.")
+        root, _, document, _ = load_workspace()
+        resolve_policy(document).require("log.add")
+        entry = append_entry(root, document, summary, task=task, commands=commands or [],
+                             tools=tools or [], skills=skills or [], refs=refs or [])
+        if json_output:
+            print(json.dumps(entry))
+        elif not quiet:
+            print(f"Logged {compact_line(entry)}")
+
+
+@log_app.command("show")
+def log_show(
+    last: Annotated[int, typer.Option("--last", min=1, help="Maximum number of entries.")] = 10,
+    task: Annotated[str | None, typer.Option("--task", help="Only entries for this task ID.")] = None,
+    day: Annotated[str | None, typer.Option("--day", help="Read one UTC date (YYYY-MM-DD).")] = None,
+    since: Annotated[str | None, typer.Option("--since", help="First UTC date to include.")] = None,
+    until: Annotated[str | None, typer.Option("--until", help="Last UTC date to include.")] = None,
+    json_output: JsonOutput = False,
+):
+    """Show newest workspace checkpoints first."""
+    with command_errors(json_errors=json_output):
+        if day is not None and (since is not None or until is not None):
+            raise ValueError("--day cannot be combined with --since or --until.")
+        start: date | None = parse_day(since) if since is not None else None
+        end: date | None = parse_day(until) if until is not None else None
+        if day is not None:
+            start = end = parse_day(day)
+        root, _, _, _ = load_workspace()
+        entries = recent_entries(root, limit=last, task=task, since=start, until=end)
+        if json_output:
+            print(json.dumps(entries, indent=2))
+        elif entries:
+            for entry in entries:
+                print(compact_line(entry))
+        else:
+            print("No log entries.")
+
+
+@log_app.command("report")
+def log_report(
+    day: Annotated[str | None, typer.Argument(help="UTC date (YYYY-MM-DD). Defaults to today.")] = None,
+    json_output: JsonOutput = False,
+):
+    """Render a day's checkpoints in chronological order."""
+    with command_errors(json_errors=json_output):
+        root, _, _, _ = load_workspace()
+        selected = parse_day(day) if day is not None else utc_now().date()
+        entries = day_entries(log_directory(root), selected)
+        if json_output:
+            print(json.dumps(entries, indent=2))
+        else:
+            print(markdown_report(selected, entries))
+
+
+@log_app.command("compact")
+def log_compact(
+    preview: Annotated[bool, typer.Option("--preview", help="Show days eligible for compaction.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Compress older log days while preserving their entries."""
+    with command_errors(json_errors=json_output):
+        root, _, document, _ = load_workspace()
+        if not preview:
+            resolve_policy(document).require("log.compact")
+        reports = compact_logs(root, preview=preview)
+        if json_output:
+            print(json.dumps(reports, indent=2))
+        elif reports:
+            for report in reports:
+                print(f"{report['day']} [{report['state']}] {report['source']} → {report['archive']}")
+                if "reason" in report:
+                    print(f"  {report['reason']}", file=sys.stderr)
+        else:
+            print("No log days eligible for compaction.")
+        if any(report["state"] == "failed" for report in reports):
+            raise typer.Exit(1)
 
 
 def main(argv=None):

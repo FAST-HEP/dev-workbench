@@ -8,6 +8,7 @@ Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-des
 - Use `dev policy show` to review workspace permissions and worktree requirements before editing. Hand off commits and verification results for a human to review and push.
 - For reviews or research that inspect code across files on a forge, reuse the registered local checkout. If none is available, clone into `[workspace].external_dir` from the workspace config (default `external/`, relative to the workspace root). Inspect the relevant ref locally and preserve existing branches and uncommitted changes.
 - Read `.dev/tasks/AGENTS.md` before creating or updating local planning notes.
+- On resuming work, read relevant checkpoints with `dev log show`. Record meaningful checkpoints with `dev log add --quiet` and include a task ID when available.
 - Follow Conventional Commits for commits.
 - Apply the `AI` label to pull requests and merge requests with AI-assisted changes.
 

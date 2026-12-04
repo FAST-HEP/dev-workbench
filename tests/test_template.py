@@ -197,7 +197,7 @@ def test_copier_refresh_syncs_template_and_preserves_local_settings(tmp_path):
     assert seed.read_text() == (ROOT / "src/dev_workbench/templates/task-seed.md.jinja").read_text()
     pixi = tomllib.loads(local_pixi.read_text())
     assert pixi["workspace"]["name"] == "local"
-    assert pixi["dependencies"] == {"python": "3.13.*", "git": "*"}
+    assert pixi["dependencies"] == {"python": "3.13.*", "git": "*", "jq": "*", "ripgrep": "*"}
     assert pixi["pypi-dependencies"] == {"fasthep-dev-workbench": {"path": ".", "editable": True}}
     assert pixi["tasks"] == {
         "status": "dev-workbench status",

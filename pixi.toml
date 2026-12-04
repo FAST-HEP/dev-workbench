@@ -10,6 +10,8 @@ pytest = "*"
 mypy = "*"
 ruff = "*"
 copier = "*"
+jq = "*"
+ripgrep = "*"
 
 [pypi-dependencies]
 fasthep-dev-workbench = { path = ".", editable = true }

@@ -6,6 +6,8 @@ platforms = ["linux-64"]
 [dependencies]
 python = ">=3.13"
 git = "*"
+jq = "*"
+ripgrep = "*"
 
 [pypi-dependencies]
 fasthep-dev-workbench = { git = {{ package_repository | tojson }}, rev = {{ (package_ref or _copier_conf.vcs_ref_hash) | tojson }} }

@@ -38,12 +38,14 @@ default directory in the starter. Add your own ignore rule for a custom path.
 | `task.done` | Archiving a local task through `dev task done` |
 | `task.purge` | Permanently removing a reviewed, completed task and its archived notes |
 | `task.discard` | Permanently removing an unlinked open seed after review |
+| `log.add` | Appending a workspace work log checkpoint |
+| `log.compact` | Compressing older workspace work log entries |
 | `worktree.remove` | Removing a worktree after interactive confirmation |
 | `git.branch.delete` | Deleting a confirmed, integrated local branch |
 | `issue.close` | Closing a confirmed tracking issue |
 
 Pushing is always a human review step. It has no override. Discovery and
-import previews and read-only planning commands remain available under `read-only`. A denied missing clone in
+import previews, read-only planning commands, and log reads and previews remain available under `read-only`. A denied missing clone in
 `checkout` appears as `policy-denied` in the existing report and exits 1.
 
 Run `pixi run dev policy show --change-size small` before editing. `always`

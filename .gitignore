@@ -8,3 +8,4 @@ dist/
 /.dev/tasks/*
 /.dev/templates/task-seed.md.jinja
 /.dev/worktrees/
+/.dev/log/

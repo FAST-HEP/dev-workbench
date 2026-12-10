@@ -16,3 +16,22 @@ fasthep-dev-workbench = { git = {{ package_repository | tojson }}, rev = {{ (pac
 status = "dev-workbench status"
 discover = "dev-workbench discover"
 checkout = "dev-workbench checkout"
+
+{% if quality_ratchet %}
+[feature.quality.dependencies]
+python = "3.13.*"
+
+[feature.quality.pypi-dependencies]
+fasthep-dev-workbench = { git = {{ package_repository | tojson }}, rev = {{ (package_ref or _copier_conf.vcs_ref_hash) | tojson }}, extras = ["quality"] }
+
+[feature.quality.tasks]
+dead-code = "dev-workbench quality dead-code"
+repeated-helpers = "dev-workbench quality repeated-helpers"
+budgets = "dev-workbench quality budgets"
+test-imports = "dev-workbench quality test-imports"
+quality = "dev-workbench quality all"
+quality-update = "dev-workbench quality all --update"
+
+[environments]
+quality = { features = ["quality"], no-default-feature = true }
+{% endif %}

@@ -57,6 +57,8 @@ def test_default_guidance_and_pinned_package(rendered_workspace, template_reposi
     assert (rendered_workspace / ".dev/tasks/roadmap.yaml").read_text() == "nodes: {}\ntasks: {}\n"
     pixi = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
     assert pixi["pypi-dependencies"]["fasthep-dev-workbench"] == {"git": source.as_uri(), "rev": revision, "extras": ["github", "gitlab"]}
+    assert "quality" not in pixi.get("environments", {})
+    assert not (rendered_workspace / "pyproject.toml").exists()
 
 
 def test_starter_matches_repository(rendered_workspace):
@@ -246,7 +248,7 @@ def test_copier_update_keeps_legacy_planning_files(tmp_path):
     roadmap.unlink()
     old_config = "\n".join(
         line for line in config.splitlines()
-        if not line.startswith("_exclude:") and "roadmap.yaml" not in line
+        if "roadmap.yaml" not in line
     )
     (source / "copier.yml").write_text(old_config + "\n")
 
@@ -278,3 +280,34 @@ def test_copier_update_keeps_legacy_planning_files(tmp_path):
     run_update(workspace, vcs_ref="v2.0.0", defaults=True, overwrite=True, quiet=True)
     assert index.read_text() == legacy_index
     assert not (workspace / ".dev/tasks/roadmap.yaml").exists()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_quality_scaffold_opt_in(template_repository, tmp_path, existing):
+    source, revision = template_repository
+    manifest = tmp_path / "pyproject.toml"
+    if existing:
+        manifest.write_text("[project]\nname = 'preserved'\n")
+    run_copy(
+        str(source), tmp_path, vcs_ref=revision, defaults=True, quiet=True,
+        data={
+            "workspace_name": "quality-consumer",
+            "package_repository": source.as_uri(),
+            "quality_ratchet": True,
+        },
+    )
+    pixi = tomllib.loads((tmp_path / "pixi.toml").read_text())
+    assert pixi["environments"]["quality"] == {"features": ["quality"], "no-default-feature": True}
+    feature = pixi["feature"]["quality"]
+    assert feature["pypi-dependencies"]["fasthep-dev-workbench"] == {
+        "git": source.as_uri(), "rev": revision, "extras": ["quality"],
+    }
+    for check in ("dead-code", "repeated-helpers", "budgets", "test-imports"):
+        assert feature["tasks"][check] == f"dev-workbench quality {check}"
+    assert feature["tasks"]["quality"] == "dev-workbench quality all"
+    project = tomllib.loads(manifest.read_text())
+    if existing:
+        assert project == {"project": {"name": "preserved"}}
+    else:
+        assert project["tool"]["fasthep-quality"]["test-budgets"] is True
+    assert "pixi run --locked -e quality quality" in (tmp_path / "AGENTS.md").read_text()

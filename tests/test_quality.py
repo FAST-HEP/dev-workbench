@@ -83,3 +83,48 @@ def test_quality_errors_preserve_baseline(tmp_path, error):
     assert result.exit_code == 1
     assert json.loads(result.stdout)["error"]
     assert baseline.read_text() == original
+
+
+def test_flow_checks_support_custom_test_tree(tmp_path):
+    manifest = tmp_path / "pyproject.toml"
+    settings = """
+[tool.fasthep-quality]
+tests = "qa/unit"
+file-lines = 4
+function-lines = 2
+complexity = 1
+"""
+    manifest.write_text(settings)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/module.py").touch()
+    (tmp_path / "qa/unit").mkdir(parents=True)
+    (tmp_path / "qa/unit/test_module.py").write_text(
+        "from .helpers import _relative, public, __dunder__\n"
+        "from qa.unit.helpers import _absolute as local\n"
+        "from qa.unit import _package\n"
+        "from qa.units import _different_package\n"
+        "from project import _source\n"
+        "\n"
+        "def choose(flag):\n"
+        "    if flag:\n"
+        "        return 1\n"
+        "    return 0\n"
+    )
+    runner = CliRunner()
+
+    def findings(check, code):
+        result = runner.invoke(app, ["quality", check, "--root", str(tmp_path), "--json"])
+        assert result.exit_code == code, result.output
+        return json.loads(result.stdout)["checks"][check]["findings"]
+
+    assert findings("test-imports", 1) == {
+        "qa/unit/test_module.py::_absolute": 1,
+        "qa/unit/test_module.py::_package": 1,
+        "qa/unit/test_module.py::_relative": 1,
+    }
+    assert findings("budgets", 0) == {}
+    manifest.write_text(settings + "test-budgets = true\n")
+    assert findings("budgets", 1) == {
+        "file::qa/unit/test_module.py": 11,
+        "lines::qa/unit/test_module.py::choose": 4,
+    }

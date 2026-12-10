@@ -8,3 +8,10 @@
 {% if commit_convention %}- Follow {{ commit_convention }} for commits.
 {% endif %}{% if ai_label %}- Apply the `{{ ai_label }}` label to pull requests and merge requests with AI-assisted changes.
 {% endif %}
+{% if quality_ratchet %}
+## Python quality checks
+
+- Run `pixi run --locked -e quality quality` from the package root.
+- Use `pixi run --locked -e quality quality-update` to shrink the baseline after fixing findings.
+- Review every baseline change. Deliberate growth requires `--allow-growth` and a reason in the review.
+{% endif %}

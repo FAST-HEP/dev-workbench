@@ -27,6 +27,7 @@ class QualityCheck(StrEnum):
     DEAD_CODE = "dead-code"
     REPEATED_HELPERS = "repeated-helpers"
     BUDGETS = "budgets"
+    TEST_IMPORTS = "test-imports"
     ALL = "all"
 
 
@@ -39,6 +40,7 @@ class QualityConfig:
     file_lines: int
     function_lines: int
     complexity: int
+    test_budgets: bool
 
 
 class CheckReport(TypedDict):
@@ -90,11 +92,15 @@ def _config(root: Path) -> QualityConfig:
         raise ValueError(f"Source tree does not exist: {source}")
     if (root / tests).exists() and not (root / tests).is_dir():
         raise ValueError(f"Expected a test directory: {tests}")
+    test_budgets = settings.get("test-budgets", False)
+    if not isinstance(test_budgets, bool):
+        raise ValueError("test-budgets must be a boolean.")
     return QualityConfig(
         root, source, tests, baseline,
         _limit(settings, "file-lines", 600),
         _limit(settings, "function-lines", 80),
         _limit(settings, "complexity", 15),
+        test_budgets,
     )
 
 
@@ -129,12 +135,19 @@ def _dead_code(config: QualityConfig) -> dict[str, int]:
     return found
 
 
-def _functions(source: str, path: Path):
+def _parse(source: str, path: Path) -> ast.Module:
     try:
-        tree = ast.parse(source, filename=str(path))
+        return ast.parse(source, filename=str(path))
     except SyntaxError as error:
         raise ValueError(str(error)) from error
-    return (node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef))
+
+
+def _functions(source: str, path: Path):
+    return (node for node in ast.walk(_parse(source, path)) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef))
+
+
+def _private(name: str) -> bool:
+    return name.startswith("_") and not name.startswith("__")
 
 
 def _repeated_helpers(config: QualityConfig) -> dict[str, int]:
@@ -143,7 +156,7 @@ def _repeated_helpers(config: QualityConfig) -> dict[str, int]:
         files: dict[str, set[Path]] = defaultdict(set)
         for path in sorted((config.root / tree).rglob("*.py")):
             for node in _functions(path.read_text(encoding="utf-8"), path):
-                if node.name.startswith("_") and not node.name.startswith("__"):
+                if _private(node.name):
                     files[node.name].add(path)
         found.update({f"{tree}::{name}": len(paths) for name, paths in files.items() if len(paths) >= 3})
     return found
@@ -151,7 +164,10 @@ def _repeated_helpers(config: QualityConfig) -> dict[str, int]:
 
 def _budgets(config: QualityConfig) -> dict[str, int]:
     found = {}
-    for path in sorted((config.root / config.source).rglob("*.py")):
+    paths = set((config.root / config.source).rglob("*.py"))
+    if config.test_budgets:
+        paths.update((config.root / config.tests).rglob("*.py"))
+    for path in sorted(paths):
         relative = path.relative_to(config.root)
         source = path.read_text(encoding="utf-8")
         if (lines := source.count("\n") + 1) > config.file_lines:
@@ -173,10 +189,29 @@ def _budgets(config: QualityConfig) -> dict[str, int]:
     return found
 
 
+def _test_imports(config: QualityConfig) -> dict[str, int]:
+    found = {}
+    test_package = ".".join(config.tests.parts)
+    for path in sorted((config.root / config.tests).rglob("*.py")):
+        relative = path.relative_to(config.root)
+        tree = _parse(path.read_text(encoding="utf-8"), path)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            module = node.module or ""
+            if not node.level and module != test_package and not module.startswith(test_package + "."):
+                continue
+            for alias in node.names:
+                if _private(alias.name):
+                    found[f"{relative}::{alias.name}"] = 1
+    return found
+
+
 CHECKS = {
     QualityCheck.DEAD_CODE: _dead_code,
     QualityCheck.REPEATED_HELPERS: _repeated_helpers,
     QualityCheck.BUDGETS: _budgets,
+    QualityCheck.TEST_IMPORTS: _test_imports,
 }
 
 

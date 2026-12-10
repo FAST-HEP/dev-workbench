@@ -3,6 +3,8 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import github
+import gitlab
 import pytest
 from github import GithubException
 
@@ -209,7 +211,7 @@ def test_issue_cleanup_preview_decline_and_confirm(workspace, monkeypatch, state
             return SimpleNamespace(get_issue=get_issue)
 
     monkeypatch.setattr(issue_cleanup, "credential", select)
-    monkeypatch.setattr(issue_cleanup, "Github", lambda **_: Client())
+    monkeypatch.setattr(github, "Github", lambda **_: Client())
     assert run("task", "done", TASK, "--preview", "--token-file", str(token_file))["cleanup"][0]["state"] == "ready"
     assert not calls
     assert run("task", "done", TASK)["cleanup"][0]["state"] == "skipped"
@@ -358,12 +360,12 @@ def test_gitlab_cleanup_requires_a_configured_host(workspace, monkeypatch):
         def projects(self):
             return SimpleNamespace(get=self.get_project)
 
-    def gitlab(host, *, private_token, timeout):
+    def gitlab_client(host, *, private_token, timeout):
         assert host == "https://gitlab.example.org" and private_token == "example-secret"
         assert timeout > 0
         return Client()
 
-    monkeypatch.setattr(issue_cleanup, "Gitlab", gitlab)
+    monkeypatch.setattr(gitlab, "Gitlab", gitlab_client)
     confirm(monkeypatch, ["y"])
     result = run("task", "done", TASK, "--token-file", str(token_path))
     assert result["cleanup"][0]["state"] == "closed"

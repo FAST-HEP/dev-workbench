@@ -56,7 +56,7 @@ def test_default_guidance_and_pinned_package(rendered_workspace, template_reposi
     assert (rendered_workspace / manifest["task"]["seed_template"]).is_file()
     assert (rendered_workspace / ".dev/tasks/roadmap.yaml").read_text() == "nodes: {}\ntasks: {}\n"
     pixi = tomllib.loads((rendered_workspace / "pixi.toml").read_text())
-    assert pixi["pypi-dependencies"]["fasthep-dev-workbench"] == {"git": source.as_uri(), "rev": revision}
+    assert pixi["pypi-dependencies"]["fasthep-dev-workbench"] == {"git": source.as_uri(), "rev": revision, "extras": ["github", "gitlab"]}
 
 
 def test_starter_matches_repository(rendered_workspace):

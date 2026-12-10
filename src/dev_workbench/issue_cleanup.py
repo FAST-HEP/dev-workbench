@@ -7,10 +7,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 
-from github import Auth, Github, GithubException
-from gitlab import Gitlab
-from gitlab.exceptions import GitlabError
-
 from .planning import issue_url
 from .providers import credential
 
@@ -59,23 +55,28 @@ def matches_issue_url(target: IssueTarget, value: str) -> bool:
 
 
 def close_github(target: IssueTarget, token: str) -> str:
+    from github import Auth, Github, GithubException
+
     host = target.host
     api = "https://api.github.com" if host == "github.com" else f"https://{host}/api/v3"
-    with Github(base_url=api, auth=Auth.Token(token), timeout=20) as client:
-        try:
-            issue = client.get_repo(target.repository).get_issue(target.number)
-            if not matches_issue_url(target, issue.html_url):
-                return "changed"
-            if issue.pull_request is not None:
-                return "not_issue"
-            if issue.state == "closed":
-                return "already_closed"
-            if issue.state != "open":
+    try:
+        with Github(base_url=api, auth=Auth.Token(token), timeout=20) as client:
+            try:
+                issue = client.get_repo(target.repository).get_issue(target.number)
+                if not matches_issue_url(target, issue.html_url):
+                    return "changed"
+                if issue.pull_request is not None:
+                    return "not_issue"
+                if issue.state == "closed":
+                    return "already_closed"
+                if issue.state != "open":
+                    return "unavailable"
+            except (GithubException, OSError):
                 return "unavailable"
-        except (GithubException, OSError):
-            return "unavailable"
-        issue.edit(state="closed")
-        return "closed" if issue.state == "closed" else "failed"
+            issue.edit(state="closed")
+            return "closed" if issue.state == "closed" else "failed"
+    except GithubException:
+        return "failed"
 
 
 def gitlab_cli(target: IssueTarget, *, close: bool) -> str:
@@ -103,20 +104,26 @@ def close_gitlab(target: IssueTarget, token: str | None) -> str:
         if status != "opened":
             return "unavailable"
         return "closed" if gitlab_cli(target, close=True) == "closed" else "failed"
-    with Gitlab(f"https://{target.host}", private_token=token, timeout=20) as client:
-        try:
-            issue = client.projects.get(target.repository, lazy=True).issues.get(target.number, allow_redirects=False)
-            if not matches_issue_url(target, issue.web_url):
-                return "changed"
-            if issue.state == "closed":
-                return "already_closed"
-            if issue.state != "opened":
+    from gitlab import Gitlab
+    from gitlab.exceptions import GitlabError
+
+    try:
+        with Gitlab(f"https://{target.host}", private_token=token, timeout=20) as client:
+            try:
+                issue = client.projects.get(target.repository, lazy=True).issues.get(target.number, allow_redirects=False)
+                if not matches_issue_url(target, issue.web_url):
+                    return "changed"
+                if issue.state == "closed":
+                    return "already_closed"
+                if issue.state != "opened":
+                    return "unavailable"
+            except (GitlabError, OSError):
                 return "unavailable"
-        except (GitlabError, OSError):
-            return "unavailable"
-        issue.state_event = "close"
-        issue.save(allow_redirects=False)
-        return "closed" if issue.state == "closed" else "failed"
+            issue.state_event = "close"
+            issue.save(allow_redirects=False)
+            return "closed" if issue.state == "closed" else "failed"
+    except GitlabError:
+        return "failed"
 
 
 def close_confirmed_issue(target: IssueTarget, credentials, recheck: Callable[[], bool]) -> str:
@@ -132,6 +139,10 @@ def close_confirmed_issue(target: IssueTarget, credentials, recheck: Callable[[]
         if target.provider == "github":
             return close_github(target, token) if token else "unavailable"
         return close_gitlab(target, token)
-    except (GithubException, GitlabError, OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError):
+    except ModuleNotFoundError as error:
+        if error.name in {"github", "gitlab"}:
+            return "unavailable"
+        return "failed"
+    except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError):
         # Provider exception text can include credentials, response bodies, or request details.
         return "failed"

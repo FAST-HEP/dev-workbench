@@ -10,7 +10,7 @@ jq = "*"
 ripgrep = "*"
 
 [pypi-dependencies]
-fasthep-dev-workbench = { git = {{ package_repository | tojson }}, rev = {{ (package_ref or _copier_conf.vcs_ref_hash) | tojson }} }
+fasthep-dev-workbench = { git = {{ package_repository | tojson }}, rev = {{ (package_ref or _copier_conf.vcs_ref_hash) | tojson }}, extras = ["github", "gitlab"] }
 
 [tasks]
 status = "dev-workbench status"

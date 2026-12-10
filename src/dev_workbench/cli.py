@@ -34,6 +34,7 @@ from .planning_migration import migrate_planning
 from .policy import ChangeSize, resolve_policy
 from .prompts import ask
 from .providers import discover
+from .quality import QualityCheck, quality_lines, run_quality
 from .repository_index import index_lines, index_repository
 from .task_completion import complete_task, completion_failed
 from .task_git import add_task_worktree, remove_worktree, worktree_file_lines
@@ -92,6 +93,10 @@ def review(root, path, document, original, source_name, bulk, credentials, *, pr
         raise ValueError("clone_protocol must be ssh or https.")
     try:
         discovered = discover(source, credentials)
+    except ModuleNotFoundError as error:
+        if error.name in {"github", "gitlab"}:
+            raise ValueError(f"Install fasthep-dev-workbench[{error.name}] to use this discovery method.") from None
+        raise ValueError("Discovery failed (ModuleNotFoundError). No repositories were imported.") from None
     except Exception as error:
         raise ValueError(f"Discovery failed ({type(error).__name__}). No repositories were imported.") from None
     location = source.get("host", f"{source['provider']}.com")
@@ -839,6 +844,25 @@ def log_compact(
         else:
             print("No log days eligible for compaction.")
         if any(report["state"] == "failed" for report in reports):
+            raise typer.Exit(1)
+
+
+@app.command()
+def quality(
+    check: QualityCheck,
+    root: Annotated[Path, typer.Option(help="Repository root with quality configuration.")] = Path("."),
+    update: Annotated[bool, typer.Option("--update", help="Rewrite the baseline after checks pass.")] = False,
+    allow_growth: Annotated[bool, typer.Option("--allow-growth", help="Accept new findings with --update.")] = False,
+    json_output: JsonOutput = False,
+):
+    """Check for new maintainability findings in a Python repository."""
+    with command_errors(json_errors=json_output):
+        result = run_quality(root, check, update=update, allow_growth=allow_growth)
+        if json_output:
+            print(json.dumps(result))
+        else:
+            print("\n".join(quality_lines(result)))
+        if any(report["regressions"] for report in result["checks"].values()) and not result["accepted"]:
             raise typer.Exit(1)
 
 

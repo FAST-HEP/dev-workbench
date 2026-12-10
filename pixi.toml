@@ -14,7 +14,7 @@ jq = "*"
 ripgrep = "*"
 
 [pypi-dependencies]
-fasthep-dev-workbench = { path = ".", editable = true }
+fasthep-dev-workbench = { path = ".", editable = true, extras = ["github", "gitlab", "quality"] }
 
 [tasks]
 copier-refresh = { cmd = "python scripts/refresh_copier.py", cwd = "." }

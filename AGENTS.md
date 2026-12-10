@@ -17,7 +17,7 @@ When available, read the local deployment design at `.dev/docs/superpowers/specs
 - Keep status and discovery previews read-only. Import writes the manifest. Checkout clones missing repositories and reports existing matches or conflicts.
 - For commands that ask for decisions before applying changes, record those decisions in a private temporary file and apply from that file. Delete it after successful application or cancellation. Keep credentials out of the file and require fresh review before retrying a failed or interrupted action.
 - Exercise Git operations against temporary repositories in tests. If destructive commands are added later, provide a dry run and require interactive confirmation before execution.
-- Require explicit credential selection for authenticated discovery. Keep tokens out of command arguments, logs, manifests, and commits. Follow the credential options documented in the README.
+- Require explicit credential selection for authenticated discovery. Keep tokens out of command arguments, logs, manifests, and commits. Follow the [documented credential options](docs/getting-started.md#choose-credentials).
 
 ## Command output
 

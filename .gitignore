@@ -10,3 +10,4 @@ dist/
 /.dev/worktrees/
 /.dev/log/
 /.dev/docs/
+/docs/_build/

@@ -19,6 +19,8 @@ jobs:
         with:
           pixi-version: v0.68.1
           locked: true
+      - name: Sphinx documentation
+        run: pixi run --locked -e docs docs
       - name: Ruff
         run: pixi run --locked lint
       - name: mypy

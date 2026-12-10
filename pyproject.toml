@@ -11,6 +11,7 @@ requires-python = ">=3.13"
 dependencies = ["tomlkit>=0.12", "PyYAML>=6", "Jinja2>=3.1", "typer>=0.26", "rich>=13.8"]
 
 [project.optional-dependencies]
+docs = ["Sphinx>=8", "myst-parser>=4", "pydata-sphinx-theme>=0.16", "sphinx-copybutton>=0.5"]
 github = ["PyGithub>=2.1"]
 gitlab = ["python-gitlab>=4"]
 quality = ["ruff>=0.11,<1", "vulture>=2.16,<3"]

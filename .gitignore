@@ -9,3 +9,4 @@ dist/
 /.dev/templates/task-seed.md.jinja
 /.dev/worktrees/
 /.dev/log/
+/.dev/docs/

@@ -275,14 +275,13 @@ Run `pixi run dev task new "Describe the work"` to start a task and
 `pixi run dev task list` to list tasks. Use `dev planning check` to validate
 the plan and `dev roadmap show` to see ready work. Add `--json` for structured
 output. For existing planning files, start with
-`dev planning migrate --preview`. See the [local planning guide](docs/planning.md).
+`dev planning migrate --preview`.
 
 ## Workspace policy and worktrees
 
 Run `pixi run dev policy show --change-size large` to see effective permissions
 and whether the change needs a worktree. Use `dev worktree add --preview` to
-inspect a creation plan before applying it. See the [policy and worktree guide](docs/workspace-policy.md)
-for configuration and command examples.
+inspect a creation plan before applying it. Run `dev worktree add --help` for the available options.
 
 ## Development
 
@@ -290,7 +289,7 @@ The package requires Python 3.13 or newer. The development and CI environment us
 
 In this repository, `pixi run roadmap` shows the local roadmap. Add `--json` for structured output.
 
-Run `pixi run --locked lint`, `pixi run --locked typecheck`, and `pixi run --locked test`. GitHub Actions runs the same checks on pull requests and pushes to `main`. See the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-design.md) for pilot scope and verification criteria.
+Run `pixi run --locked lint`, `pixi run --locked typecheck`, and `pixi run --locked test`. GitHub Actions runs the same checks on pull requests and pushes to `main`.
 
 ## Releases
 

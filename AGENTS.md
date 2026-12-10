@@ -1,6 +1,6 @@
 # Dev Workbench development
 
-Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-design.md) before changing bootstrap, discovery, authentication, import, or checkout.
+When available, read the local deployment design at `.dev/docs/superpowers/specs/2026-11-24-dev-workbench-design.md` before changing bootstrap, discovery, authentication, import, or checkout.
 
 ## Shared workspace rules
 
@@ -17,7 +17,7 @@ Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-des
 - Keep status and discovery previews read-only. Import writes the manifest. Checkout clones missing repositories and reports existing matches or conflicts.
 - For commands that ask for decisions before applying changes, record those decisions in a private temporary file and apply from that file. Delete it after successful application or cancellation. Keep credentials out of the file and require fresh review before retrying a failed or interrupted action.
 - Exercise Git operations against temporary repositories in tests. If destructive commands are added later, provide a dry run and require interactive confirmation before execution.
-- Require explicit credential selection for authenticated discovery. Keep tokens out of command arguments, logs, manifests, and commits. Use the credential options in the deployment design.
+- Require explicit credential selection for authenticated discovery. Keep tokens out of command arguments, logs, manifests, and commits. Follow the credential options documented in the README.
 
 ## Command output
 
@@ -27,8 +27,8 @@ Read the [deployment design](docs/superpowers/specs/2026-11-24-dev-workbench-des
 ## Development and planning
 
 - Once Pixi tasks exist, use the relevant tasks for verification. For packaging changes, verify the pinned package from a separate consumer workspace.
-- Keep durable designs in `docs/` and local planning notes in `.dev/tasks/`. Before creating task notes or changing the index, roadmap, or issue mirrors, read the planning guidance. On a fresh checkout, read the [template source](template/.dev/tasks/AGENTS.md). The `copier-refresh` task generates the local copy. See [local setup](docs/planning.md). Update the relevant command documentation when behaviour changes.
-- Consult the [roadmap](docs/roadmap.md) when planning new commands or adapting FAST-HEP scripts.
+- Keep internal designs in `.dev/docs/` and local planning notes in `.dev/tasks/`. Before creating task notes or changing the index, roadmap, or issue mirrors, read the planning guidance. On a fresh checkout, read the [template source](template/.dev/tasks/AGENTS.md). The `copier-refresh` task generates the local copy. Update the relevant command documentation when behaviour changes.
+- Consult the local roadmap at `.dev/docs/roadmap.md` when planning new commands or adapting FAST-HEP scripts.
 
 ## Commits
 

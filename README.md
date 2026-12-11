@@ -16,7 +16,10 @@ local edits.
 
 ## From issue to review
 
-We suggest four steps for a maintainer and an agent working together.
+We aim to bring good practices for AI-assisted coding from the wider software
+community into high-energy physics (HEP). In the workflow below, a maintainer
+and an agent agree on the intended behaviour before editing and record checks
+that colleagues working on downstream packages can repeat.
 
 1. **Write a task seed.** Use `dev task new` to capture the reported problem,
    an example that reproduces it, and the behaviour the maintainer expects.

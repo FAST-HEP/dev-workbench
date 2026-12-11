@@ -1,8 +1,46 @@
 # Dev Workbench
 
-Bootstrap and manage multi-repository development workspaces with Pixi.
-Dev Workbench keeps the repositories you choose in `.dev/config.toml`, discovers
-projects on GitHub and GitLab, and reports the state of local checkouts.
+Dev Workbench helps maintainers and AI coding agents take a software issue
+from its first report to a change a colleague can review. In particle physics,
+a small change to a shared library can affect several analysis packages.
+Editing the library may take minutes. Agreeing which behaviour to preserve
+and checking that downstream packages still work can take much longer.
+
+A Dev Workbench workspace uses Pixi to pin the development environment for one
+or more repositories. The maintainer and the agent can inspect the same
+checkouts, package metadata and named Pixi tasks. Workbench commands give the
+maintainer a readable summary and the agent structured JSON from the same
+result, with the same exit code. For example, `dev status` and
+`dev status --json` report which branches are checked out and where there are
+local edits.
+
+## From issue to review
+
+We suggest four steps for a maintainer and an agent working together.
+
+1. **Write a task seed.** Use `dev task new` to capture the reported problem,
+   an example that reproduces it, and the behaviour the maintainer expects.
+2. **Grill the seed.** The agent asks questions that could change the patch.
+   Which callers rely on the current behaviour? What should happen at the
+   boundary? Record the maintainer’s answers and any open questions in the task.
+3. **Agree on an implementation plan.** Identify the affected packages and
+   name the checks that would demonstrate the change works. The maintainer
+   reviews the plan before the agent starts editing.
+4. **Implement and verify.** The agent makes the edits, runs the agreed checks
+   and hands the patch and results to a colleague for review.
+
+The local roadmap records task dependencies and shows which work is ready.
+Use `dev log add` at a decision or handoff to record why a choice was made,
+which revisions were involved, and which commands were run. A colleague can
+then use `dev log show` to pick up the task or rerun a check.
+
+## Where this is going
+
+The next milestone is a reviewable validation plan that records the package
+revisions, pinned environment and named checks for a cross-repository change.
+The longer-term goal is for a colleague to run that plan in an isolated
+workspace and compare each check’s readable summary and JSON result with
+the original run.
 
 ## Get started
 
